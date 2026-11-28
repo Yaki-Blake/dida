@@ -1,5 +1,7 @@
 package com.didalite.android
 
+import android.animation.ArgbEvaluator
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
@@ -13,8 +15,10 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -99,6 +103,8 @@ class SecondClassActivity : Activity() {
     /** 组织分类：""=全部，college=学院(nature=3)，assoc=协会(nature=2 且名字含"协会")，club=其余社团。 */
     private var orgNature = ""
     private var orgKeyword = ""
+    /** 活动页搜索词：按活动名实时过滤。 */
+    private var actKeyword = ""
 
     private var actsCurrent: List<SecondClassApi.Act>? = null
     private var actsPast: List<SecondClassApi.Act>? = null
@@ -110,12 +116,17 @@ class SecondClassActivity : Activity() {
 
     private lateinit var topBar: LinearLayout
     private lateinit var topRule: View
+    private lateinit var orgSearchBar: LinearLayout
+    private lateinit var orgSearchField: EditText
+    private lateinit var actSearchBar: LinearLayout
+    private lateinit var actSearchField: EditText
     private lateinit var body: LinearLayout
     private lateinit var scroll: PullScroll
     private lateinit var pullHint: TextView
     private lateinit var subNav: LinearLayout
     private lateinit var busyOverlay: FrameLayout
     private lateinit var busyText: TextView
+    private lateinit var signStatButton: TextView
 
     private var busy = false
 
@@ -184,6 +195,111 @@ class SecondClassActivity : Activity() {
                 leftMargin = dpx(20)
                 rightMargin = dpx(20)
             },
+        )
+
+        // 组织页内联搜索条：常驻在分类条下方、列表上方，输入即过滤；只在组织页显示。
+        // 放在 column（不在 body）里，实时过滤时不会被 renderContent 重建，输入焦点不丢。
+        orgSearchBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dpx(20), dpx(10), dpx(20), 0)
+        }
+        orgSearchField = EditText(this).apply {
+            hint = "搜索组织名称"
+            inputType = InputType.TYPE_CLASS_TEXT
+            textSize = 14f
+            typeface = Ui.body
+            setTextColor(Ui.INK)
+            setHintTextColor(Ui.MUTED)
+            setSingleLine()
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dpx(12), dpx(10), dpx(12), dpx(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dpx(10).toFloat()
+                setColor(Ui.PAPER_2)
+                setStroke(dpx(1), Ui.RULE)
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    val kw = s?.toString()?.trim().orEmpty()
+                    if (kw != orgKeyword) {
+                        orgKeyword = kw
+                        renderContent(animate = true)
+                    }
+                }
+            })
+        }
+        orgSearchBar.addView(
+            orgSearchField,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        orgSearchBar.addView(TextView(this).apply {
+            text = "清除"
+            textSize = 14f
+            typeface = Ui.body
+            setTextColor(Ui.ACCENT_DEEP)
+            setPadding(dpx(12), dpx(8), dpx(2), dpx(8))
+            isClickable = true
+            setOnClickListener { orgSearchField.text?.clear() }
+        })
+        column.addView(
+            orgSearchBar,
+            LinearLayout.LayoutParams(MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+
+        // 活动页内联搜索条：与组织页同款，输入即按活动名过滤，只在活动页显示。
+        actSearchBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dpx(20), dpx(10), dpx(20), 0)
+        }
+        actSearchField = EditText(this).apply {
+            hint = "搜索活动名称"
+            inputType = InputType.TYPE_CLASS_TEXT
+            textSize = 14f
+            typeface = Ui.body
+            setTextColor(Ui.INK)
+            setHintTextColor(Ui.MUTED)
+            setSingleLine()
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dpx(12), dpx(10), dpx(12), dpx(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dpx(10).toFloat()
+                setColor(Ui.PAPER_2)
+                setStroke(dpx(1), Ui.RULE)
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    val kw = s?.toString()?.trim().orEmpty()
+                    if (kw != actKeyword) {
+                        actKeyword = kw
+                        renderContent(animate = true)
+                    }
+                }
+            })
+        }
+        actSearchBar.addView(
+            actSearchField,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        actSearchBar.addView(TextView(this).apply {
+            text = "清除"
+            textSize = 14f
+            typeface = Ui.body
+            setTextColor(Ui.ACCENT_DEEP)
+            setPadding(dpx(12), dpx(8), dpx(2), dpx(8))
+            isClickable = true
+            setOnClickListener { actSearchField.text?.clear() }
+        })
+        column.addView(
+            actSearchBar,
+            LinearLayout.LayoutParams(MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
 
         // 左右 20dp 从外层搬到 body 自己身上：滚动条画在 ScrollView 的右边缘，
@@ -336,6 +452,9 @@ class SecondClassActivity : Activity() {
 
     private fun renderChrome() {
         topBar.removeAllViews()
+        // 搜索条只在各自页显示：组织页用组织搜索，活动页用活动搜索，个人页都收掉。
+        orgSearchBar.visibility = if (tab == TAB_ORGS) View.VISIBLE else View.GONE
+        actSearchBar.visibility = if (tab == TAB_ACTS) View.VISIBLE else View.GONE
 
         when (tab) {
             TAB_ACTS -> {
@@ -358,9 +477,9 @@ class SecondClassActivity : Activity() {
             TAB_ORGS -> {
                 topBar.visibility = View.VISIBLE
                 topRule.visibility = View.VISIBLE
-                // 四档分类：全部 / 学院 / 协会 / 社团；右侧留一颗搜索键按名字过滤。
+                // 四档分类平分整行；搜索改用下方常驻的输入条，输入即过滤。
                 listOf("" to "全部", "college" to "学院", "assoc" to "协会", "club" to "社团")
-                    .forEachIndexed { index, (value, label) ->
+                    .forEach { (value, label) ->
                         topBar.addView(
                             segButton(label, orgNature == value) {
                                 if (orgNature == value) return@segButton
@@ -373,10 +492,6 @@ class SecondClassActivity : Activity() {
                             },
                         )
                     }
-                topBar.addView(
-                    searchButton(orgKeyword.isNotBlank()) { askOrgKeyword() },
-                    LinearLayout.LayoutParams(dpx(38), dpx(38)),
-                )
             }
             else -> {
                 // 个人页没有切换条。签到已并进下方「总分 / 完成 / 签到」这一行，
@@ -428,49 +543,6 @@ class SecondClassActivity : Activity() {
                 )
             }
             subNav.addView(slot, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-        }
-    }
-
-    /** 顶栏搜索键：经典放大镜图标（自绘，不用 emoji/第三方库）。有搜索词时填深绿，否则浅底细边。 */
-    private fun searchButton(active: Boolean, onClick: () -> Unit): View = object : View(this) {
-        // 图标用描边画；底色一律用实心填充，描边靠「两层实心圆角矩形」叠出来，避免 stroke 被裁导致粗细不均。
-        private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = dpx(2).toFloat()
-        }
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val w = width.toFloat()
-            val h = height.toFloat()
-            val radius = dpx(10).toFloat()
-            val edge = dpx(1).toFloat() // 边框厚度 1dp，四边一致
-            if (active) {
-                fillPaint.color = Ui.ACCENT_DEEP
-                canvas.drawRoundRect(0f, 0f, w, h, radius, radius, fillPaint)
-            } else {
-                // 先铺一层浅描边色，再内缩 1dp 铺纸色，得到均匀不被裁的细边
-                fillPaint.color = Ui.RULE
-                canvas.drawRoundRect(0f, 0f, w, h, radius, radius, fillPaint)
-                fillPaint.color = Ui.PAPER_2
-                canvas.drawRoundRect(edge, edge, w - edge, h - edge, radius - edge, radius - edge, fillPaint)
-            }
-            // 放大镜：圆环 + 斜向右下的手柄
-            iconPaint.color = if (active) Ui.ACCENT_INK else Ui.INK_2
-            val r = dpx(9).toFloat()
-            val cx = w / 2f - dpx(2)
-            val cy = h / 2f - dpx(2)
-            canvas.drawCircle(cx, cy, r, iconPaint)
-            val hx = cx + r * 0.71f
-            val hy = cy + r * 0.71f
-            canvas.drawLine(hx, hy, hx + dpx(5), hy + dpx(5), iconPaint)
-        }
-
-        init {
-            isClickable = true
-            contentDescription = "搜索组织"
-            setOnClickListener { onClick() }
         }
     }
 
@@ -660,7 +732,8 @@ class SecondClassActivity : Activity() {
         if (busy) setBusy(false)
         tab = target
         renderChrome()
-        renderContent()
+        // 切 tab 让整页内容淡入上移一次，空间切换有交代；搜索输入仍走原 renderContent()
+        renderContent(animate = true)
         when (target) {
             TAB_ORGS -> if (orgs == null && SecondClassStore.loadLogin(db) != null) loadOrgs()
             TAB_ME -> if (credit == null && SecondClassStore.loadLogin(db) != null) loadCredit()
@@ -669,19 +742,42 @@ class SecondClassActivity : Activity() {
 
     // ---------- 内容 ----------
 
-    private fun renderContent() {
+    private fun renderContent(animate: Boolean = false) {
         body.removeAllViews()
         when (tab) {
             TAB_ACTS -> renderActs()
             TAB_ORGS -> renderOrgs()
             else -> renderMe()
         }
+        // 搜索输入 / 清除时让结果卡片依次淡入上移，用户看得见「哪些被筛掉了、哪些回来了」；
+        // 切 tab、改筛选等其它重建不带动画，免得无关操作也乱闪。
+        if (animate) animateCardsIn()
+    }
+
+    /** 列表卡片逐个淡入 + 轻微上移归位，stagger 有上限，长列表不会让末尾等太久。 */
+    private fun animateCardsIn() {
+        val n = body.childCount
+        for (i in 0 until n) {
+            val v = body.getChildAt(i)
+            v.alpha = 0f
+            v.translationY = dpx(12).toFloat()
+            v.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(240)
+                .setStartDelay((i.coerceAtMost(8) * 26).toLong())
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        }
     }
 
     private fun currentActs(): List<SecondClassApi.Act>? = if (pastOnly) actsPast else actsCurrent
 
-    private fun visibleActs(source: List<SecondClassApi.Act>): List<SecondClassApi.Act> =
-        source.filter {
+    private fun visibleActs(source: List<SecondClassApi.Act>): List<SecondClassApi.Act> {
+        val kw = actKeyword.trim()
+        return source.filter {
+            // 搜索词按活动名过滤（大小写不敏感）。
+            if (kw.isNotEmpty() && !it.name.contains(kw, ignoreCase = true)) return@filter false
             val onlineOk = when (onlineFilter) {
                 FILTER_ONLINE -> it.online
                 FILTER_OFFLINE -> !it.online
@@ -693,13 +789,14 @@ class SecondClassActivity : Activity() {
             val campus = campusOf(it)
             campus == CAMPUS_BOTH || campus == campusFilter
         }
+    }
 
     private fun renderActs() {
         if (SecondClassStore.loadLogin(db) == null) {
             body.addView(
                 stateBlock(
                     title = "还没登录第二课堂",
-                    hint = "第二课堂系统在校内网里，校外要先连学校 VPN。学号密码记住一次就行。",
+                    hint = "",
                     primaryLabel = "登录第二课堂",
                     primary = { askLogin() },
                     secondaryLabel = "用浏览器打开",
@@ -725,20 +822,31 @@ class SecondClassActivity : Activity() {
 
         val source = currentActs()
         if (source == null) {
-            body.addView(stateBlock("还没有活动数据", "下拉刷新，或者点下面重试一次。", "重试") { loadActs(silent = false) })
+            body.addView(stateBlock("还没有活动数据", "", "重试") { loadActs(silent = false) })
             return
         }
 
         val list = visibleActs(source)
         if (list.isEmpty()) {
             if (source.isEmpty()) {
-                val hint = if (pastOnly) "历史里还没有活动，切到「报名中」看看。" else "现在没有报名中的活动，切到「历史活动」看看。"
                 body.addView(
                     stateBlock(
                         title = "这里空着",
-                        hint = hint,
+                        hint = "",
                         primaryLabel = if (pastOnly) "看报名中" else "看历史活动",
                         primary = { setPast(!pastOnly) },
+                    ),
+                )
+                return
+            }
+            // 搜索词导致的空列表：给「清除搜索」直接回到完整列表
+            if (actKeyword.isNotBlank()) {
+                body.addView(
+                    stateBlock(
+                        title = "没有匹配的活动",
+                        hint = "",
+                        primaryLabel = "清除搜索",
+                        primary = { actSearchField.text?.clear() },
                     ),
                 )
                 return
@@ -748,7 +856,7 @@ class SecondClassActivity : Activity() {
                 body.addView(
                     stateBlock(
                         title = "这里空着",
-                        hint = "线下的${campusName()}没有活动。",
+                        hint = "",
                         primaryLabel = "看两个校区",
                         primary = { applyFilter(FILTER_OFFLINE, CAMPUS_ALL) },
                         secondaryLabel = "清掉筛选",
@@ -760,7 +868,7 @@ class SecondClassActivity : Activity() {
             body.addView(
                 stateBlock(
                     title = "这里空着",
-                    hint = "这一档没有${filterHint()}的活动。",
+                    hint = "",
                     primaryLabel = "看全部",
                     primary = { applyFilter(FILTER_ALL, CAMPUS_ALL) },
                 ),
@@ -777,7 +885,7 @@ class SecondClassActivity : Activity() {
             body.addView(
                 stateBlock(
                     title = "还没登录第二课堂",
-                    hint = "组织清单也走同一套登录，登录一次就能看。",
+                    hint = "",
                     primaryLabel = "登录第二课堂",
                     primary = { askLogin() },
                     secondaryLabel = "用浏览器打开",
@@ -803,7 +911,7 @@ class SecondClassActivity : Activity() {
 
         val source = orgs
         if (source == null) {
-            body.addView(stateBlock("还没有组织数据", "点下面拉一次。", "拉取组织") { loadOrgs() })
+            body.addView(stateBlock("还没有组织数据", "", "拉取组织") { loadOrgs() })
             return
         }
 
@@ -819,7 +927,7 @@ class SecondClassActivity : Activity() {
             list = list.filter { it.name.contains(kw, ignoreCase = true) }
         }
         if (list.isEmpty()) {
-            body.addView(stateBlock("这一档没有组织", "换个分类或清掉搜索词看看。", "看全部") {
+            body.addView(stateBlock("这一档没有组织", "", "看全部") {
                 orgNature = ""
                 orgKeyword = ""
                 renderChrome()
@@ -830,42 +938,6 @@ class SecondClassActivity : Activity() {
 
         body.addView(metaRow("共 ${list.size} 个组织", "", top = dpx(10)))
         list.forEach { body.addView(orgCard(it), topGap(10)) }
-    }
-
-    /** 右上角搜索：按组织名字过滤（客户端过滤，不再多打一次接口）。 */
-    private fun askOrgKeyword() {
-        val column = dialogCard("搜索组织")
-        column.addView(caption("输入组织名字里的关键词，留空就是清掉搜索。", top = dpx(2)), wide())
-        val field = input("比如：学院、协会、学生会", InputType.TYPE_CLASS_TEXT).apply {
-            setText(orgKeyword)
-            setPadding(dpx(12), dpx(10), dpx(12), dpx(10))
-            setBackgroundColor(Color.TRANSPARENT)
-        }
-        column.addView(field, wide().apply { topMargin = dpx(12) })
-        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        actions.addView(button("取消") { }, gapParams(weight = 1f))
-        if (orgKeyword.isNotBlank()) {
-            actions.addView(button("清除") { }, gapParams(weight = 1f, start = 6))
-        }
-        actions.addView(button("搜索", primary = true) { }, gapParams(weight = 1f, start = 6))
-        column.addView(actions, wide().apply { topMargin = dpx(14) })
-        val dialog = showCard(column)
-        (actions.getChildAt(0) as TextView).setOnClickListener { dialog.dismiss() }
-        var idx = 1
-        if (orgKeyword.isNotBlank()) {
-            (actions.getChildAt(idx++) as TextView).setOnClickListener {
-                orgKeyword = ""
-                dialog.dismiss()
-                renderChrome()
-                renderContent()
-            }
-        }
-        (actions.getChildAt(idx) as TextView).setOnClickListener {
-            orgKeyword = field.text?.toString()?.trim().orEmpty()
-            dialog.dismiss()
-            renderChrome()
-            renderContent()
-        }
     }
 
     /**
@@ -884,7 +956,7 @@ class SecondClassActivity : Activity() {
             body.addView(
                 stateBlock(
                     title = "还没登录第二课堂",
-                    hint = "登录一次，学分进度、申报、学籍、签到记录都能在这看。",
+                    hint = "",
                     primaryLabel = "登录第二课堂",
                     primary = { askLogin() },
                     secondaryLabel = "用浏览器打开",
@@ -902,15 +974,7 @@ class SecondClassActivity : Activity() {
             stats.addView(signStatCell(), gapParams(weight = 1f))
             body.addView(stats)
             report.items.forEach { item ->
-                body.addView(
-                    line(
-                        name = item.name,
-                        right = "${format(item.credit, 1)}  /  ${format(item.need, 1)}",
-                        color = creditColor(item.credit, item.need),
-                        big = true,
-                        flushRight = true,
-                    ),
-                )
+                body.addView(scoreLine(item.name, item.credit, item.need))
             }
             if (report.fetchedAt > 0) {
                 body.addView(caption("上次同步：${stamp(report.fetchedAt)}", top = dpx(14)))
@@ -989,19 +1053,22 @@ class SecondClassActivity : Activity() {
                 ellipsize = TextUtils.TruncateAt.END
             })
         }
+        // 学分与「分数类别 / 组织」同一行，靠这一行最右，不另起一行。
+        if (act.hours > 0) {
+            labels.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            labels.addView(TextView(this).apply {
+                text = "${format(act.hours, 1)} 分"
+                textSize = 13f
+                typeface = Ui.mono
+                setTextColor(Ui.ACCENT_DEEP)
+            }, gapParams(start = 8))
+        }
         if (labels.childCount > 0) card.addView(labels)
 
-        val line = buildString {
-            val whenText = SecondClassApi.prettySpan(act.startTime, act.endTime)
-            if (whenText.isNotEmpty()) append(whenText)
-            if (act.hours > 0) {
-                if (isNotEmpty()) append("　　")
-                append("${format(act.hours, 1)} 分")
-            }
-        }
-        if (line.isNotEmpty()) {
+        val whenText = SecondClassApi.prettySpan(act.startTime, act.endTime)
+        if (whenText.isNotEmpty()) {
             card.addView(TextView(this).apply {
-                text = line
+                text = whenText
                 textSize = 12f
                 typeface = Ui.mono
                 setTextColor(Ui.INK_2)
@@ -1147,7 +1214,7 @@ class SecondClassActivity : Activity() {
             typeface = Ui.medium
             setTextColor(Ui.INK)
         })
-        box.addView(TextView(this).apply {
+        if (hint.isNotBlank()) box.addView(TextView(this).apply {
             text = hint
             textSize = 13f
             typeface = Ui.body
@@ -1161,10 +1228,6 @@ class SecondClassActivity : Activity() {
                 row.addView(button(secondaryLabel) { secondary() }, gapParams(weight = 1f))
             }
             box.addView(row, wide().apply { topMargin = dpx(16) })
-            // 只有「还没登录」那类空态才需要提示初始密码
-            if (primaryLabel.startsWith("登录")) {
-                box.addView(caption("账号是学号，初始密码为学号@abc。", top = dpx(12)))
-            }
         }
         return box
     }
@@ -1276,12 +1339,17 @@ class SecondClassActivity : Activity() {
             if (detail.hours > 0) append("分：").append(format(detail.hours, 1)).append("\n")
             append("\n确定要报名吗？报名后无法取消。")
         }
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("确认报名")
             .setMessage(message)
             .setNegativeButton("再看看", null)
-            .setPositiveButton("确认报名") { _, _ -> doJoin(detail) }
-            .show()
+            .setPositiveButton("确认报名", null)
+            .create()
+        dialog.show()
+        // 确认按钮自己翻勾，短暂延迟后再提交——反馈落在被点的按钮上
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            confirmAlert(dialog) { doJoin(detail) }
+        }
     }
 
     private fun doJoin(detail: SecondClassApi.Detail) {
@@ -1422,12 +1490,16 @@ class SecondClassActivity : Activity() {
             append(if (detail.rule == 1) "加入需要审核，提交后等结果。" else "点确认就直接加入。")
             if (detail.nature == 2) append("\n\n据文件要求，每位同学最多可加入 2 个社团。")
         }
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(if (detail.rule == 1) "提交加入申请" else "确认加入")
             .setMessage(message)
             .setNegativeButton("再看看", null)
-            .setPositiveButton(if (detail.rule == 1) "提交申请" else "加入") { _, _ -> doJoinOrg(detail) }
-            .show()
+            .setPositiveButton(if (detail.rule == 1) "提交申请" else "加入", null)
+            .create()
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            confirmAlert(dialog) { doJoinOrg(detail) }
+        }
     }
 
     private fun doJoinOrg(detail: SecondClassApi.OrgDetail) {
@@ -1471,7 +1543,7 @@ class SecondClassActivity : Activity() {
             box.addView(
                 stateBlock(
                     title = "还没有报名记录",
-                    hint = "在「活动」里挑一个报名，报名成功后这里会多一条。",
+                    hint = "",
                     primaryLabel = "去看活动",
                     primary = {
                         if (tab != TAB_ACTS) switchTab(TAB_ACTS)
@@ -1633,7 +1705,8 @@ class SecondClassActivity : Activity() {
                     failTitle = "${sign.modeText}失败",
                     work = { session, token -> SecondClassApi.signByCode(session, token, sign) },
                 ) { message ->
-                    toast(message)
+                    // 反馈落在被点的签到按钮上：翻勾脉冲，不再另弹 toast
+                    confirmButton(signStatButton, "✓ 已签到", "签到")
                     // 签到会改变记录，把「签到签退记录」这一屏的旧数据标记为过期
                     lastSignAt = System.currentTimeMillis()
                 }
@@ -1673,7 +1746,7 @@ class SecondClassActivity : Activity() {
                     failTitle = "$action 失败",
                     work = { session, token -> SecondClassApi.scanSign(session, token, payload).first },
                 ) { message ->
-                    toast(message)
+                    confirmButton(signStatButton, "✓ 已签到", "签到")
                     lastSignAt = System.currentTimeMillis()
                 }
             }
@@ -2387,37 +2460,27 @@ class SecondClassActivity : Activity() {
         return row
     }
 
-    /** 统计行第三格：一个可点的「签到」按钮，跟前两格同结构，凑成三等分对称。 */
+    /** 统计行第三格：一个放大的「签到」按钮，靠右摆放，与前两格同处一行。 */
     private fun signStatCell(): LinearLayout {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(TextView(this).apply {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        signStatButton = TextView(this).apply {
             text = "签到"
-            textSize = 15f
+            textSize = 21f
             typeface = Ui.medium
             setTextColor(Ui.ACCENT_INK)
             gravity = Gravity.CENTER
-            setPadding(dpx(12), dpx(4), dpx(12), dpx(4))
+            setPadding(dpx(20), dpx(10), dpx(20), dpx(10))
             background = GradientDrawable().apply {
-                cornerRadius = dpx(10).toFloat()
+                cornerRadius = dpx(12).toFloat()
                 setColor(Ui.ACCENT_DEEP)
             }
             isClickable = true
             setOnClickListener { pickSign() }
-        }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        box.addView(TextView(this).apply {
-            text = "现场签到"
-            textSize = 11f
-            typeface = Ui.mono
-            setTextColor(Ui.MUTED)
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dpx(2), 0, 0)
-        }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ))
+        }
+        box.addView(signStatButton)
         return box
     }
 
@@ -2430,18 +2493,15 @@ class SecondClassActivity : Activity() {
             setPadding(0, top, 0, 0)
         }
 
-    private fun line(name: String, right: String, color: Int, big: Boolean = false, flushRight: Boolean = false): View {
+    private fun line(name: String, right: String, color: Int, big: Boolean = false): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         row.setPadding(0, dpx(if (big) 14 else 7), 0, dpx(if (big) 14 else 7))
-        if (flushRight) {
-            // 负 rightMargin 抵消 body 的 20dp 右留白，让右侧分数贴到屏幕最右（负 padding 会被系统忽略）
-            row.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = -dpx(20)
-            }
-        }
+        // 不再用负 rightMargin 往外顶：那会让行宽超出 body 内容区，
+        // 右侧分数 TextView(wrap_content) 跟着越出屏幕被裁，小数位（如 1.5 的 ".5"）
+        // 正好落在裁剪区，看起来就成了「分母不是 1 就是 0」。分数在 body 内右缘完整显示。
         row.addView(TextView(this).apply {
             text = name
             textSize = if (big) 18f else 14f
@@ -2457,6 +2517,55 @@ class SecondClassActivity : Activity() {
             setTextColor(color)
             gravity = Gravity.END
         }, gapParams(start = 10))
+        return row
+    }
+
+    /**
+     * 学分行：沿用 line() 的布局，只给右侧分数做「数字从 0 滚到实际值 + 颜色从灰填到档位色」。
+     * 用等宽字体 + 固定 X.X / Y.Y 格式，位数和宽度全程不变，右缘稳定——不碰任何 layoutParams，
+     * 避免重演当初负 rightMargin 把小数位顶出屏幕被裁的问题。
+     */
+    private fun scoreLine(name: String, got: Double, need: Double): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dpx(14), 0, dpx(14))
+        }
+        row.addView(TextView(this).apply {
+            text = name
+            textSize = 18f
+            typeface = Ui.body
+            setTextColor(Ui.INK)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val score = TextView(this).apply {
+            text = "${format(0.0, 1)}  /  ${format(need, 1)}"
+            textSize = 16f
+            typeface = Ui.mono
+            setTextColor(Ui.MUTED)
+            gravity = Gravity.END
+        }
+        row.addView(score, gapParams(start = 10))
+
+        val target = creditColor(got, need)
+        score.post {
+            val anim = ValueAnimator.ofFloat(0f, got.toFloat()).apply {
+                duration = 620
+                interpolator = android.view.animation.DecelerateInterpolator()
+                addUpdateListener { a ->
+                    val v = a.animatedValue as Float
+                    score.text = "${format(v.toDouble(), 1)}  /  ${format(need, 1)}"
+                }
+            }
+            val fill = ValueAnimator.ofObject(ArgbEvaluator(), Ui.MUTED, target).apply {
+                duration = 620
+                interpolator = android.view.animation.DecelerateInterpolator()
+                addUpdateListener { a -> score.setTextColor(a.animatedValue as Int) }
+            }
+            anim.start()
+            fill.start()
+        }
         return row
     }
 
@@ -2477,6 +2586,38 @@ class SecondClassActivity : Activity() {
 
     private fun wide(): LinearLayout.LayoutParams =
         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+
+    /**
+     * 按钮自身确认：成功反馈落在被点的按钮上——文字翻勾 + 轻微 scale 脉冲，
+     * 而不是另弹一个 toast。[restore] 是动画播完后恢复的原文案。
+     */
+    private fun confirmButton(btn: TextView?, okText: String, restore: String) {
+        if (btn == null) return
+        btn.text = okText
+        btn.animate().cancel()
+        btn.scaleX = 1f
+        btn.scaleY = 1f
+        btn.animate().scaleX(1.07f).scaleY(1.07f).setDuration(90)
+            .withEndAction { btn.animate().scaleX(1f).scaleY(1f).setDuration(130).start() }
+            .start()
+        btn.postDelayed({ btn.text = restore }, 1400)
+    }
+
+    /**
+     * 二次确认弹窗的「确认」按钮自身翻勾后再执行写操作。
+     * 覆盖按钮点击让它不自动 dismiss，播完动画再 [work]，反馈就落在被点上。
+     */
+    private fun confirmAlert(dialog: AlertDialog, work: () -> Unit) {
+        val ok = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        ok.text = "✓ 已确认"
+        ok.animate().cancel()
+        ok.scaleX = 1f
+        ok.scaleY = 1f
+        ok.animate().scaleX(1.06f).scaleY(1.06f).setDuration(90)
+            .withEndAction { ok.animate().scaleX(1f).scaleY(1f).setDuration(120).start() }
+            .start()
+        ok.postDelayed({ dialog.dismiss(); work() }, 480)
+    }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 

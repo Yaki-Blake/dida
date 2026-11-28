@@ -151,7 +151,7 @@ class StudyActivity : Activity() {
         if (report == null) {
             emptyState(
                 title = "还没有学分绩点",
-                hint = "用教务系统的学号与密码，验证码和课表那边一样。",
+                hint = "",
                 action = "登录教务",
             )
             return
@@ -202,13 +202,15 @@ class StudyActivity : Activity() {
             setTextColor(Ui.INK)
             setPadding(0, dpx(22), 0, 0)
         })
-        body.addView(TextView(this).apply {
-            text = hint
-            textSize = 13f
-            typeface = Ui.body
-            setTextColor(Ui.MUTED)
-            setPadding(0, dpx(8), 0, dpx(16))
-        })
+        if (hint.isNotBlank()) {
+            body.addView(TextView(this).apply {
+                text = hint
+                textSize = 13f
+                typeface = Ui.body
+                setTextColor(Ui.MUTED)
+                setPadding(0, dpx(8), 0, dpx(16))
+            })
+        }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row.addView(
             button(action, primary = true, small = false) { askLogin() },

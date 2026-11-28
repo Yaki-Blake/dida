@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var summaryView: TextView
     private lateinit var resultTime: TextView
     private lateinit var changeBox: LinearLayout
+    private lateinit var syncButton: TextView
     private val actionButtons = mutableListOf<TextView>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,7 +79,8 @@ class MainActivity : Activity() {
             setOnClickListener { openSettings() }
         }, gapParams(start = 6))
         // 「同步」固定在标题行最右端：与便签页、闹钟页保持一致
-        titleRow.addView(actionButton("同步", primary = true, small = true) { doSync() }, gapParams(start = 6))
+        syncButton = actionButton("同步", primary = true, small = true) { doSync() }
+        titleRow.addView(syncButton, gapParams(start = 6))
         column.addView(titleRow)
 
         statusView = TextView(this).apply {
@@ -132,7 +134,7 @@ class MainActivity : Activity() {
         column.addView(resultHead)
 
         summaryView = TextView(this).apply {
-            text = "点右上角「同步」，两边的改动会合到一起"
+            text = ""
             textSize = 14f
             typeface = Ui.body
             setTextColor(Ui.MUTED)
@@ -145,14 +147,6 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, 0)
         }
         column.addView(changeBox)
-
-        column.addView(TextView(this).apply {
-            text = "同步只搬数据，提醒由手机本地排程，断网也会响。"
-            textSize = 12f
-            typeface = Ui.body
-            setTextColor(Ui.MUTED)
-            setPadding(0, dp(28), 0, 0)
-        })
 
         root.addView(column)
         return root
@@ -360,6 +354,8 @@ class MainActivity : Activity() {
 
     private fun runAsync(label: String, work: () -> Outcome) {
         setBusy(true)
+        // 回执第一步：按钮自己进入「同步中」态，让「我点了、它在做」当场可见
+        syncButton.text = label
         summaryView.text = "$label…"
         Thread {
             var done = false
@@ -384,7 +380,16 @@ class MainActivity : Activity() {
                 renderChanges(outcome.rows)
                 if (done) {
                     db.setMeta("last_sync_at", System.currentTimeMillis().toString())
+                    // 回执第三步：时间戳「刚刚」淡入，而不是瞬间替换
                     resultTime.text = "刚刚"
+                    resultTime.alpha = 0f
+                    resultTime.animate().alpha(1f).setDuration(320).start()
+                    // 回执第二步：按钮翻成「✓ 已同步」，停一会儿再恢复，成功反馈落在被点的按钮上
+                    syncButton.text = "✓ 已同步"
+                    syncButton.postDelayed({ syncButton.text = "同步" }, 1400)
+                } else {
+                    // 失败或掉登录：按钮立刻恢复原样，别让「已同步」骗人
+                    syncButton.text = "同步"
                 }
                 updateStatus()
                 // 留半秒让用户看清提示再跳，避免「点了没反应」的错觉

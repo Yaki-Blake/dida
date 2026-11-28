@@ -30,6 +30,8 @@ class NotesPanel(
     private lateinit var selectActions: LinearLayout
 
     private var selectMode = false
+    // 进出选择模式时给列表做一次淡入；普通勾选/全选刷新不触发
+    private var lastSelectMode = false
     private val selected = linkedSetOf<String>()
 
     /** 正在同步：防止连点重复推拉。 */
@@ -65,13 +67,6 @@ class NotesPanel(
         header.removeAllViews()
         if (selectMode) {
             header.addView(selectHeader())
-            header.addView(TextView(act).apply {
-                text = "勾选后点「分享」导出，或「删除」清掉"
-                textSize = 12f
-                typeface = Ui.body
-                setTextColor(Ui.MUTED)
-                setPadding(0, act.dpx(8), 0, 0)
-            })
             selectActions.removeAllViews()
             selectActions.addView(act.pill("全选", small = true).apply {
                 setOnClickListener {
@@ -106,7 +101,25 @@ class NotesPanel(
         } else {
             notes.forEach { listBox.addView(noteRow(it), topGap(10)) }
         }
+        if (selectMode != lastSelectMode) {
+            lastSelectMode = selectMode
+            animateListIn(listBox)
+        }
         onChanged?.invoke()
+    }
+
+    /** 选择模式进出时列表逐条淡入上移。 */
+    private fun animateListIn(list: LinearLayout) {
+        for (i in 0 until list.childCount) {
+            val v = list.getChildAt(i)
+            v.alpha = 0f
+            v.translationY = act.dpx(10).toFloat()
+            v.animate().alpha(1f).translationY(0f)
+                .setDuration(220)
+                .setStartDelay((i.coerceAtMost(8) * 22).toLong())
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        }
     }
 
     private fun normalHeader(): View {

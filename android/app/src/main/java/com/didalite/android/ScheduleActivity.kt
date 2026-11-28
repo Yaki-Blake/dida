@@ -20,6 +20,7 @@ import android.os.Bundle
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.util.Log
 import android.view.ViewGroup
@@ -148,7 +149,7 @@ class ScheduleActivity : Activity() {
             gravity = Gravity.CENTER
             visibility = View.INVISIBLE
         }
-        navGroup.addView(weekNavButton("◀", -1) { if (week > 1) { week--; saveWeek(); render() } })
+        navGroup.addView(weekNavButton("◀", -1) { if (week > 1) { week--; saveWeek(); render(direction = -1) } })
 
         weekLabel = TextView(this).apply {
             text = "第 1 周"
@@ -162,12 +163,37 @@ class ScheduleActivity : Activity() {
             ViewGroup.LayoutParams.WRAP_CONTENT, dpx(WEEK_NAV_HEIGHT)
         ).apply { gravity = Gravity.CENTER_VERTICAL })
 
-        navGroup.addView(weekNavButton("▶", 1) { if (week < MAX_WEEK) { week++; saveWeek(); render() } })
+        navGroup.addView(weekNavButton("▶", 1) { if (week < MAX_WEEK) { week++; saveWeek(); render(direction = 1) } })
         toolbar.addView(navGroup, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         weekNavGroup = navGroup
 
         todayButton = pill("本周", small = true).apply {
-            setOnClickListener { week = currentWeek(); saveWeek(); render() }
+            setOnClickListener {
+                val target = currentWeek()
+                // 滑片方向按「从哪一周回到本周」定：往回跳就从左侧滑入，往前跳从右侧滑入，
+                // 和 ◀ ▶ 的翻周方向感保持一致，用户能看出这一下是往回走了多少。
+                val dir = when {
+                    target < week -> -1
+                    target > week -> 1
+                    else -> 0
+                }
+                week = target
+                saveWeek()
+                render(direction = dir)
+                if (dir == 0) {
+                    // 已经在本周：没有翻动可看，给一次轻微回弹确认「确实回到本周了」
+                    contentBox.getChildAt(0)?.let { v ->
+                        v.animate().cancel()
+                        v.scaleX = 0.985f
+                        v.scaleY = 0.985f
+                        v.alpha = 0.75f
+                        v.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                            .setDuration(220)
+                            .setInterpolator(android.view.animation.DecelerateInterpolator())
+                            .start()
+                    }
+                }
+            }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dpx(WEEK_NAV_HEIGHT)
             )
@@ -200,7 +226,8 @@ class ScheduleActivity : Activity() {
         todayButton.visibility = if (hasSchedule) View.VISIBLE else View.INVISIBLE
     }
 
-    private fun render() {
+    /** [direction]：1 下一周、-1 上一周、0 普通刷新（无翻周动画）。 */
+    private fun render(direction: Int = 0) {
         val raw = db.getMeta("schedule_text")
         contentBox.removeAllViews()
         if (raw.isNullOrBlank()) {
@@ -225,9 +252,23 @@ class ScheduleActivity : Activity() {
         }
         ensureWeek()
         updateToolbar(hasSchedule = true)
-        contentBox.addView(weekGrid(entries), LinearLayout.LayoutParams(
+        val grid = weekGrid(entries)
+        contentBox.addView(grid, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dpx(10) })
+        // 翻周方向感：整周课程卡从侧边滑入落定，保留「往哪走」。
+        // 下一周从右滑入，上一周从左滑入；普通刷新（切回页面/改备注）不动。
+        if (direction != 0) {
+            val from = dpx(36).toFloat() * direction
+            grid.translationX = from
+            grid.alpha = 0.4f
+            grid.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(220)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        }
         renderedRaw = raw
         renderedWeek = week
     }
@@ -247,13 +288,6 @@ class ScheduleActivity : Activity() {
             textSize = 16f
             typeface = Ui.medium
             setTextColor(Ui.INK_2)
-        })
-        contentBox.addView(TextView(this).apply {
-            text = "输入教务学号和密码，在 App 里直接登录教务系统拉取课表。校外请先连学校 VPN。"
-            textSize = 13f
-            typeface = Ui.body
-            setTextColor(Ui.MUTED)
-            setPadding(0, dpx(6), 0, dpx(16))
         })
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actions.addView(pill("从教务导入", primary = true).apply {
@@ -625,7 +659,10 @@ class ScheduleActivity : Activity() {
         db.setMeta(key, obj.toString())
     }
 
-    /** 底部上滑的备注面板：两个输入框既是显示也是修改，点「完成」或点外面就存。 */
+    /**
+     * 课程详情 / 备注面板：从屏幕下方居中滑入，关闭时原路滑下。
+     * 底部半屏面板配合上滑+淡入，比卡片长成更轻、不牵动课表网格。
+     */
     private fun showNoteSheet(entry: ScheduleText.Entry) {
         val onceInput = input("单次备注（只在第 $week 周显示）", InputType.TYPE_CLASS_TEXT)
         onceInput.setText(notesOnce()[onceKey(entry)] ?: "")
@@ -685,11 +722,38 @@ class ScheduleActivity : Activity() {
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
         dialog.setOnDismissListener { saveNotes(entry, onceInput, longInput); render() }
-        (sheet.getChildAt(sheet.childCount - 1)).setOnClickListener { dialog.dismiss() }
+
+        var closing = false
+        fun playClose() {
+            if (closing) return
+            closing = true
+            sheet.animate()
+                .translationY(sheet.height.toFloat())
+                .alpha(0f)
+                .setDuration(180)
+                .setInterpolator(android.view.animation.AccelerateInterpolator())
+                .withEndAction { dialog.dismiss() }
+                .start()
+        }
+        // 完成按钮与返回键都走滑下动画；点面板外仍是直接关掉（不挡正常取消习惯）。
+        (sheet.getChildAt(sheet.childCount - 1)).setOnClickListener { playClose() }
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                playClose()
+                true
+            } else false
+        }
         dialog.show()
+        // 从下方居中滑入 + 淡入：整块面板自下而上浮起，落定在底部。
         sheet.post {
             sheet.translationY = sheet.height.toFloat()
-            sheet.animate().translationY(0f).setDuration(200).start()
+            sheet.alpha = 0f
+            sheet.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(240)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
         }
     }
 
