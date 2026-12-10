@@ -8,7 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
 /** 手机端本地库：结构对齐开发计划书 3.2，每端一份完整副本，断网也能看。 */
-class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, "dida.db", null, 4) {
+class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, "dida.db", null, 5) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -37,12 +37,73 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, "dida.
         createCalendarLink(db)
         createAlarm(db)
         createNote(db)
+        createScheduleNote(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         createCalendarLink(db)
         createAlarm(db)
         createNote(db)
+        createScheduleNote(db)
+        migrateLegacyScheduleNotes(db)
+    }
+
+    /**
+     * 课表备注：手机与电脑共享，独立 rev 空间。
+     * id 是「long:课程名」或「once:日期|节次段|课程名」，语义由两端约定，服务端不解析。
+     */
+    private fun createScheduleNote(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS schedule_note (
+              id          TEXT PRIMARY KEY,
+              body        TEXT NOT NULL DEFAULT '',
+              deleted     INTEGER NOT NULL DEFAULT 0,
+              updated_at  INTEGER NOT NULL,
+              rev         INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_schedule_note_rev ON schedule_note(rev)")
+    }
+
+    /**
+     * 老版本把课表备注塞在 meta 的两张 JSON 表里，升到这一版时搬进 schedule_note 表。
+     *  - 长期备注旧键「天|节次|课程」→ 按课程名合并（同一门课多天各存一份时保留先写入的那份）；
+     *  - 单次备注旧键「周次|星期|节次|课程」→ 用学期起始日换算出日期，完整保留。
+     *
+     * 只搬一次：搬完删掉旧键，避免下次升级重复搬、覆盖用户在新版里改过的内容。
+     */
+    private fun migrateLegacyScheduleNotes(db: SQLiteDatabase) {
+        val now = System.currentTimeMillis()
+
+        fun migrate(key: String, toId: (String) -> String) {
+            val raw = db.rawQuery("SELECT v FROM meta WHERE k = ?", arrayOf(key)).use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+            if (raw.isNullOrBlank()) return
+            runCatching {
+                val obj = org.json.JSONObject(raw)
+                obj.keys().forEach { oldKey ->
+                    val id = toId(oldKey)
+                    val body = obj.optString(oldKey).trim()
+                    if (id.isEmpty() || body.isEmpty()) return@forEach
+                    db.execSQL(
+                        "INSERT OR IGNORE INTO schedule_note (id, body, deleted, updated_at, rev) " +
+                            "VALUES (?, ?, 0, ?, 0)",
+                        arrayOf(id, body, now)
+                    )
+                }
+            }
+        }
+
+        migrate("schedule_note_long") { key ->
+            // 旧键是「天|节次|课程」，课程名在最后一段
+            ScheduleNote.longId(key.substringAfterLast('|').trim())
+        }
+        migrate("schedule_note_once") { key -> ScheduleNote.onceIdFromLegacy(key) }
+
+        db.execSQL("DELETE FROM meta WHERE k IN ('schedule_note_long', 'schedule_note_once')")
     }
 
     /** 便签：手机与电脑共享，独立 rev 空间，游标用 note_cursor。 */
@@ -310,6 +371,8 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, "dida.
     fun clearSyncedData() {
         writableDatabase.delete("task", null, null)
         writableDatabase.delete("note", null, null)
+        // 课表备注不在这里清：课表本身（schedule_text）就不跟账号走，换账号后课表还是这一份。
+        // 备注是用户手写的内容，删了找不回来。
         setMeta("cursor", null)
         setMeta("note_cursor", null)
         setMeta("alarm_ops", null)
@@ -356,6 +419,124 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, "dida.
         // 与任务一致：纯修改时间 newer-wins，删除也是普通修改；时间相等不动。
         if (local != null && local.updatedAt >= note.updatedAt) return
         saveNote(note.copy(dirty = false))
+    }
+
+    // ---------- 课表备注 ----------
+
+    /** 全量快照：本地全部课表备注，含墓碑。同步时整份上传。 */
+    fun allScheduleNotes(): List<ScheduleNote> = readableDatabase
+        .query("schedule_note", null, null, null, null, null, null)
+        .use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    add(
+                        ScheduleNote(
+                            id = c.getString(c.getColumnIndexOrThrow("id")),
+                            body = c.getStringOrNull("body") ?: "",
+                            deleted = c.getInt(c.getColumnIndexOrThrow("deleted")) != 0,
+                            updatedAt = c.getLong(c.getColumnIndexOrThrow("updated_at")),
+                            rev = c.getLong(c.getColumnIndexOrThrow("rev")),
+                        )
+                    )
+                }
+            }
+        }
+
+    /** 有正文的那些，按 id 建索引，界面查一次就够。 */
+    fun scheduleNoteMap(): Map<String, String> = readableDatabase
+        .query("schedule_note", arrayOf("id", "body"), "deleted = 0", null, null, null, null)
+        .use { c ->
+            buildMap {
+                while (c.moveToNext()) {
+                    val body = c.getStringOrNull("body") ?: ""
+                    if (body.isNotBlank()) put(c.getString(c.getColumnIndexOrThrow("id")), body)
+                }
+            }
+        }
+
+    /**
+     * 写一条课表备注。空正文 = 打墓碑（保留时间戳与 rev，让电脑端也删掉）。
+     * 返回是否真的改了内容（用于避免无意义的写盘与重绘）。
+     */
+    fun saveScheduleNote(id: String, body: String): Boolean {
+        val text = body.trim()
+        val existing = scheduleNote(id)
+        if (text.isEmpty() && existing?.deleted == true) return false
+        // 从来没有过、这次也是清空：不留墓碑，免得每点一次「清空」就多一条空壳
+        if (text.isEmpty() && existing == null) return false
+
+        val now = System.currentTimeMillis()
+        writableDatabase.insertWithOnConflict(
+            "schedule_note", null,
+            ContentValues().apply {
+                put("id", id)
+                put("body", text)
+                put("deleted", if (text.isEmpty()) 1 else 0)
+                put("updated_at", now)
+                put("rev", existing?.rev ?: 0L)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        return true
+    }
+
+    fun scheduleNote(id: String): ScheduleNote? = readableDatabase
+        .query("schedule_note", null, "id = ?", arrayOf(id), null, null, null)
+        .use { c ->
+            if (!c.moveToFirst()) return null
+            ScheduleNote(
+                id = c.getString(c.getColumnIndexOrThrow("id")),
+                body = c.getStringOrNull("body") ?: "",
+                deleted = c.getInt(c.getColumnIndexOrThrow("deleted")) != 0,
+                updatedAt = c.getLong(c.getColumnIndexOrThrow("updated_at")),
+                rev = c.getLong(c.getColumnIndexOrThrow("rev")),
+            )
+        }
+
+    /** 服务端版本更新才覆盖本地：备注两边都能改，不能让远端旧版本盖掉本地未推的改动。 */
+    fun applyServerScheduleNote(note: ScheduleNote): Boolean {
+        // 键按本端口径归一：电脑端或旧版本送来的键可能没归一，原样存下来会读不到
+        val id = normalizeScheduleNoteId(note.id) ?: return false
+        val local = scheduleNote(id)
+        if (local != null && local.updatedAt >= note.updatedAt) {
+            // 内容没变、只是版本号落后：对齐 rev 即可
+            if (local.rev != note.rev) {
+                writableDatabase.execSQL(
+                    "UPDATE schedule_note SET rev = ? WHERE id = ?", arrayOf(note.rev, id)
+                )
+            }
+            return false
+        }
+        if (note.deleted && note.body.isBlank() && local == null) return false
+
+        writableDatabase.insertWithOnConflict(
+            "schedule_note", null,
+            ContentValues().apply {
+                put("id", id)
+                put("body", note.body)
+                put("deleted", if (note.deleted) 1 else 0)
+                put("updated_at", note.updatedAt)
+                put("rev", note.rev)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        return true
+    }
+
+    /** 把服务端来的 id 归一成手机端算得出来的那种写法；认不出的返回 null。 */
+    private fun normalizeScheduleNoteId(id: String): String? {
+        val text = id.trim()
+        return when {
+            text.startsWith(ScheduleNote.LONG_PREFIX) ->
+                ScheduleNote.longId(text.removePrefix(ScheduleNote.LONG_PREFIX))
+            text.startsWith(ScheduleNote.ONCE_PREFIX) -> {
+                val parts = text.removePrefix(ScheduleNote.ONCE_PREFIX).split('|')
+                if (parts.size < 3) null
+                else ScheduleNote.onceId(parts[0], parts[1].toIntOrNull() ?: 1,
+                    parts.drop(2).joinToString("|"))
+            }
+            else -> null
+        }
     }
 
     /** 便签游标与任务的 cursor 分开存，两边发号互不影响。 */

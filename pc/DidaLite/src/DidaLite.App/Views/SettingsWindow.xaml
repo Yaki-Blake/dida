@@ -105,6 +105,28 @@
                                 </StackPanel>
                             </Button>
 
+                            <!-- 应用内快捷键：默认全空，点一下按组合录制；右键清除 -->
+                            <TextBlock Text="页面快捷键（点按钮录制，右键清除；默认未设置）"
+                                       Style="{StaticResource HintText}" Margin="0,16,0,6" />
+                            <WrapPanel>
+                                <Button x:Name="ShortcutFocus" Tag="Focus" Content="未设置"
+                                        Style="{StaticResource GhostButton}" Margin="0,0,8,6"
+                                        Click="ShortcutButton_Click" MouseRightButtonUp="ShortcutButton_RightClick"
+                                        ToolTip="切到专注页：点一下后按组合键，右键清除" />
+                                <Button x:Name="ShortcutSettings" Tag="Settings" Content="未设置"
+                                        Style="{StaticResource GhostButton}" Margin="0,0,8,6"
+                                        Click="ShortcutButton_Click" MouseRightButtonUp="ShortcutButton_RightClick"
+                                        ToolTip="打开设置：点一下后按组合键，右键清除" />
+                                <Button x:Name="ShortcutNotes" Tag="Notes" Content="未设置"
+                                        Style="{StaticResource GhostButton}" Margin="0,0,8,6"
+                                        Click="ShortcutButton_Click" MouseRightButtonUp="ShortcutButton_RightClick"
+                                        ToolTip="切到便签页：点一下后按组合键，右键清除" />
+                                <Button x:Name="ShortcutSync" Tag="Sync" Content="未设置"
+                                        Style="{StaticResource GhostButton}" Margin="0,0,8,6"
+                                        Click="ShortcutButton_Click" MouseRightButtonUp="ShortcutButton_RightClick"
+                                        ToolTip="立即同步：点一下后按组合键，右键清除" />
+                            </WrapPanel>
+
                             <!-- 开着的时候显示「关闭」，关掉之后变成「开启」，点一下按原组合恢复 -->
                             <Button x:Name="HotkeyToggleButton"
                                     Click="HotkeyToggle_Click"

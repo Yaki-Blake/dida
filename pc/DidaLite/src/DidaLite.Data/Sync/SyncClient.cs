@@ -55,6 +55,12 @@ public sealed class SyncClient
         };
     }
 
+    /// <summary>
+    /// 课表备注的本地读写口子。备注存在 App 层的 JSON 文件里，数据层不认识它，
+    /// 由界面在创建客户端后注入；没注入时同步照常跑，只是不带备注。
+    /// </summary>
+    public IScheduleNoteHost? ScheduleNoteHost { get; set; }
+
     /// <summary>true = 权威库在自建服务器上；false = 本机 SQLite 兼做服务端。</summary>
     public bool IsRemote => _remote is not null;
 
@@ -234,6 +240,10 @@ public sealed class SyncClient
         // 便签同任务：整份上传（含墓碑），由服务器按修改时间合并。
         var dirtyNotes = _store.GetAllNotes();
 
+        // 课表备注：整份快照上传（含墓碑），服务器逐条按修改时间合并后回一份全量。
+        // 备注总共几十条，全量比增量更不容易漏，也不必再维护一个游标。
+        var scheduleNotes = ScheduleNoteHost?.Snapshot() ?? [];
+
         var body = new SyncRequest
         {
             Since = since,
@@ -241,6 +251,7 @@ public sealed class SyncClient
             Alarms = alarms,
             Notes = dirtyNotes,
             NoteSince = _store.GetNoteCursor(),
+            ScheduleNotes = scheduleNotes.ToList(),
         };
 
         using var response = await SendAsync(body, ct);
@@ -287,13 +298,16 @@ public sealed class SyncClient
 
         if (payload.NoteMaxRev > 0) _store.SetNoteCursor(payload.NoteMaxRev);
 
+        // 课表备注：服务端版本更新才覆盖本地，时间相同只对齐 rev
+        var scheduleNotesChanged = ScheduleNoteHost?.ApplyServer(payload.ScheduleNotes ?? []) ?? 0;
+
         _store.SetCursor(payload.MaxRev);
 
         var switched = _switchedThisRun;
         _switchedThisRun = false;
 
         return new SyncStats(taskUploaded, payload.Rejected?.Count ?? 0, taskPulled,
-            switched, alarmChanges, notesApplied);
+            switched, alarmChanges, notesApplied, scheduleNotesChanged);
     }
 
     /// <summary>
@@ -332,6 +346,8 @@ public sealed class SyncClient
         if (_remote is null) return;
 
         _store.ClearSyncedData();
+        // 课表备注刻意不清：课表本身（schedule.json）就不跟账号走，换账号后课表还是这一份。
+        // 备注是用户手写的内容，删了找不回来；真换了学校 / 学期，用户可以自己清空。
         _switchedThisRun = true;
     }
 
@@ -437,6 +453,9 @@ public sealed class SyncClient
 
         /// <summary>本轮被服务端接受的便签（含被更高版本压过后重新编号的那条）。</summary>
         public List<AcceptedDto>? NoteAccepted { get; set; }
+
+        /// <summary>该账号的课表备注全量快照（含墓碑）。老服务器没有这个字段，为 null 时整段跳过。</summary>
+        public List<ScheduleNoteItem>? ScheduleNotes { get; set; }
     }
 
     private sealed class AcceptedDto
@@ -463,7 +482,7 @@ public sealed class SyncClient
 /// <summary>一轮同步的结果，用于界面提示。</summary>
 public sealed record SyncStats(
     int Accepted, int Rejected, int Pulled, bool AccountSwitched = false, int AlarmsUpdated = 0,
-    int NotesChanged = 0);
+    int NotesChanged = 0, int ScheduleNotesChanged = 0);
 
 /// <summary>
 /// 环回与内网地址不走系统代理：本机 5080、局域网、WSL / 虚拟机的私有网段都不该经过代理。

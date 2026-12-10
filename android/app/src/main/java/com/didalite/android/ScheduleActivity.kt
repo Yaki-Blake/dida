@@ -20,6 +20,7 @@ import android.os.Bundle
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.util.Log
 import android.view.ViewGroup
@@ -32,7 +33,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import org.json.JSONObject
 import java.time.LocalDate
 
 /**
@@ -66,8 +66,15 @@ class ScheduleActivity : Activity() {
 
     private var renderedRaw: String? = null
     private var renderedWeek = Int.MIN_VALUE
+
+    /** 上次渲染时的备注指纹：电脑端改了备注、同步拉下来后，光看课表原文是发现不了的。 */
+    private var renderedNotes = ""
+
     private var cachedRaw: String? = null
     private var cachedEntries: List<ScheduleText.Entry> = emptyList()
+
+    /** 本轮渲染用的备注表：一次查询，所有课程块共用，别每块查一次库。 */
+    private var currentNotes: Map<String, String> = emptyMap()
 
     /** 表格线：比纸色深一点点，够看出来又不抢课块。 */
     private val GRID = 0xFFE0E9E1.toInt()
@@ -98,10 +105,20 @@ class ScheduleActivity : Activity() {
         super.onResume()
         // 冷启动或切回课表页时顺手在后台同步一轮：日历里新写的日程不必再去「专注」页点同步。
         // 内部有 30 秒节流、没登入就跳过、失败静默，不打扰课表页。
-        Thread { SyncEngine.autoRun(applicationContext, db) }.start()
-        // 只有课表文本或周次变了才重建整张格子；从别的 tab 切回来不再重复渲染。
+        // 同步跑完再回界面判断一次：电脑端改的备注要立刻出现在格子上，不能等下次切页。
+        Thread {
+            SyncEngine.autoRun(applicationContext, db) { runOnUiThread { refreshIfChanged() } }
+        }.start()
+        refreshIfChanged()
+    }
+
+    /**
+     * 课表文本、周次或备注有变化才重建整张格子；从别的 tab 切回来不重复渲染。
+     * 同步拉下来新备注时也走这里，所以判断条件里必须有备注指纹。
+     */
+    private fun refreshIfChanged() {
         val raw = db.getMeta("schedule_text")
-        if (raw == renderedRaw && week == renderedWeek) return
+        if (raw == renderedRaw && week == renderedWeek && noteFingerprint(db.scheduleNoteMap()) == renderedNotes) return
         if (renderedWeek == Int.MIN_VALUE) {
             // 第一次进来：先让标题和底栏出一帧，格子随后补上，别让冷启动卡在空白上
             contentBox.post { render() }
@@ -123,7 +140,7 @@ class ScheduleActivity : Activity() {
             // 四页切换时工具条不会上下跳。底部要留出底栏（NavBar 65dp）的高度再多一点，
             // 否则滚到最底时第 10 节的色块会被覆盖在课表之上的底栏盖住、显示不全。
             // 底栏上提 BAR_LIFT_DP 后，内容底部要多让出这段高度，滚到最底第十节才不被盖住
-            setPadding(dpx(20), statusBarHeight() + dpx(TOP_PADDING_DP), dpx(20), dpx(NavBar.BAR_HEIGHT_DP + NavBar.BAR_LIFT_DP + 8))
+            setPadding(dpx(12), statusBarHeight() + dpx(TOP_PADDING_DP), dpx(12), dpx(NavBar.BAR_HEIGHT_DP + NavBar.BAR_LIFT_DP + 8))
         }
 
         // 工具条一行三块：导入（左）· 周数+翻周（居中）· 本周（右）。
@@ -148,7 +165,7 @@ class ScheduleActivity : Activity() {
             gravity = Gravity.CENTER
             visibility = View.INVISIBLE
         }
-        navGroup.addView(weekNavButton("◀", -1) { if (week > 1) { week--; saveWeek(); render() } })
+        navGroup.addView(weekNavButton("◀", -1) { if (week > 1) { week--; saveWeek(); render(direction = -1) } })
 
         weekLabel = TextView(this).apply {
             text = "第 1 周"
@@ -162,12 +179,37 @@ class ScheduleActivity : Activity() {
             ViewGroup.LayoutParams.WRAP_CONTENT, dpx(WEEK_NAV_HEIGHT)
         ).apply { gravity = Gravity.CENTER_VERTICAL })
 
-        navGroup.addView(weekNavButton("▶", 1) { if (week < MAX_WEEK) { week++; saveWeek(); render() } })
+        navGroup.addView(weekNavButton("▶", 1) { if (week < MAX_WEEK) { week++; saveWeek(); render(direction = 1) } })
         toolbar.addView(navGroup, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         weekNavGroup = navGroup
 
         todayButton = pill("本周", small = true).apply {
-            setOnClickListener { week = currentWeek(); saveWeek(); render() }
+            setOnClickListener {
+                val target = currentWeek()
+                // 滑片方向按「从哪一周回到本周」定：往回跳就从左侧滑入，往前跳从右侧滑入，
+                // 和 ◀ ▶ 的翻周方向感保持一致，用户能看出这一下是往回走了多少。
+                val dir = when {
+                    target < week -> -1
+                    target > week -> 1
+                    else -> 0
+                }
+                week = target
+                saveWeek()
+                render(direction = dir)
+                if (dir == 0) {
+                    // 已经在本周：没有翻动可看，给一次轻微回弹确认「确实回到本周了」
+                    contentBox.getChildAt(0)?.let { v ->
+                        v.animate().cancel()
+                        v.scaleX = 0.985f
+                        v.scaleY = 0.985f
+                        v.alpha = 0.75f
+                        v.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                            .setDuration(220)
+                            .setInterpolator(android.view.animation.DecelerateInterpolator())
+                            .start()
+                    }
+                }
+            }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dpx(WEEK_NAV_HEIGHT)
             )
@@ -200,9 +242,12 @@ class ScheduleActivity : Activity() {
         todayButton.visibility = if (hasSchedule) View.VISIBLE else View.INVISIBLE
     }
 
-    private fun render() {
+    /** [direction]：1 下一周、-1 上一周、0 普通刷新（无翻周动画）。 */
+    private fun render(direction: Int = 0) {
         val raw = db.getMeta("schedule_text")
         contentBox.removeAllViews()
+        currentNotes = db.scheduleNoteMap()
+        renderedNotes = noteFingerprint(currentNotes)
         if (raw.isNullOrBlank()) {
             renderedRaw = null
             renderedWeek = week
@@ -225,9 +270,23 @@ class ScheduleActivity : Activity() {
         }
         ensureWeek()
         updateToolbar(hasSchedule = true)
-        contentBox.addView(weekGrid(entries), LinearLayout.LayoutParams(
+        val grid = weekGrid(entries)
+        contentBox.addView(grid, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dpx(10) })
+        // 翻周方向感：整周课程卡从侧边滑入落定，保留「往哪走」。
+        // 下一周从右滑入，上一周从左滑入；普通刷新（切回页面/改备注）不动。
+        if (direction != 0) {
+            val from = dpx(36).toFloat() * direction
+            grid.translationX = from
+            grid.alpha = 0.4f
+            grid.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(220)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        }
         renderedRaw = raw
         renderedWeek = week
     }
@@ -247,13 +306,6 @@ class ScheduleActivity : Activity() {
             textSize = 16f
             typeface = Ui.medium
             setTextColor(Ui.INK_2)
-        })
-        contentBox.addView(TextView(this).apply {
-            text = "输入教务学号和密码，在 App 里直接登录教务系统拉取课表。校外请先连学校 VPN。"
-            textSize = 13f
-            typeface = Ui.body
-            setTextColor(Ui.MUTED)
-            setPadding(0, dpx(6), 0, dpx(16))
         })
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actions.addView(pill("从教务导入", primary = true).apply {
@@ -312,10 +364,16 @@ class ScheduleActivity : Activity() {
 
     private fun weekGrid(entries: List<ScheduleText.Entry>): View {
         val periods = maxOf(entries.maxOfOrNull { ScheduleText.jieRange(it.jie).last } ?: 10, 10)
-        val axisW = dpx(20)
+        // 左侧节次轴从 20dp 加宽到 46dp：数字下面要挂「开始 / 结束」两行时刻。
+        // 46dp 是照 "08:30" 这 5 个字符在 14sp 等宽字下的宽度（5 × 约 8.4dp = 42dp）再加两侧留白定的；
+        // 再往宽拉会把七列挤窄、课程名从一行三字退成一行两字（实测 50dp 就会退），所以封顶 46dp。
+        // 轴变宽后七列自然右移 26dp，整张课表跟着往右挪。
+        val axisW = dpx(46)
         val lineW = dpx(1)
-        // 七列铺满屏宽，不横向滚，一眼看全一周
-        val colW = (resources.displayMetrics.widthPixels - dpx(40) - axisW) / 7 - lineW
+        // 七列铺满屏宽，不横向滚，一眼看全一周。
+        // dpx(24) = 外层 column 左右各 12dp 的内边距之和（曾各 20dp、共 40dp）；
+        // 页边距收窄后每列多出约 2.3dp，课程名才在 12sp 时刻挤占轴宽后仍能一行三字。
+        val colW = (resources.displayMetrics.widthPixels - dpx(24) - axisW) / 7 - lineW
         val innerW = colW - dpx(10)
 
         // 每天每节的块：起点 → 连着几节（连堂同一门课算一块，文字框也一起跨过去）
@@ -389,13 +447,38 @@ class ScheduleActivity : Activity() {
 
         val axisCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (p in 1..periods) {
-            axisCol.addView(TextView(this).apply {
+            // 一行三行字：节号 / 开始 / 结束，中间不加横杠、不加冒号以外任何符号。
+            // 节号 14sp、时刻 14sp：14sp 等宽字下一个字符约 8.4dp，"08:30" 5 个字符 42dp，
+            // 轴宽 46dp 放得下且左右各留 2dp，不会贴边也不会折行（15sp 时 45dp 已顶满、
+            // 且七列被挤到课程名退成一行两字，所以 14sp + 46dp 是保住「一行三字」的上限）。
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            }
+            cell.addView(TextView(this).apply {
                 text = "$p"
-                textSize = 11f
+                textSize = 14f
                 typeface = Ui.mono
                 setTextColor(Ui.MUTED)
-                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            }, LinearLayout.LayoutParams(axisW, rowH[p]))
+                gravity = Gravity.CENTER_HORIZONTAL
+                includeFontPadding = false
+            })
+            val span = PERIOD_TIMES.getOrNull(p - 1)
+            if (span != null) {
+                listOf(span.first, span.second).forEach { t ->
+                    cell.addView(TextView(this).apply {
+                        text = t
+                        textSize = 14f
+                        typeface = Ui.mono
+                        setTextColor(Ui.MUTED)
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        includeFontPadding = false
+                    }, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dpx(2) })
+                }
+            }
+            axisCol.addView(cell, LinearLayout.LayoutParams(axisW, rowH[p]))
         }
         body.addView(axisCol, LinearLayout.LayoutParams(axisW, totalH))
 
@@ -595,42 +678,58 @@ class ScheduleActivity : Activity() {
     }
 
     // ---------- 备注：单次（只看这一周）/ 长期（每周都显示） ----------
+    //
+    // 键的语义以电脑端为准（见 ScheduleNote）：长期按课程名、单次按「日期 + 节次段 + 课程名」。
+    // 手机端以前按「天|节次|课程」存，那套键电脑端算不出来，备注永远对不上同一条。
 
-    private fun slotKey(entry: ScheduleText.Entry) = "${entry.day}|${entry.jie}|${entry.course}"
+    /** 长期备注的键：课程名。 */
+    private fun longId(entry: ScheduleText.Entry) = ScheduleNote.longId(entry.course)
 
-    private fun onceKey(entry: ScheduleText.Entry) = "$week|${slotKey(entry)}"
-
-    private fun noteFor(entry: ScheduleText.Entry): String =
-        notesOnce()[onceKey(entry)] ?: notesLong()[slotKey(entry)] ?: ""
-
-    private fun notesOnce() = readNoteMap("schedule_note_once")
-
-    private fun notesLong() = readNoteMap("schedule_note_long")
-
-    private fun readNoteMap(key: String): MutableMap<String, String> {
-        val map = mutableMapOf<String, String>()
-        val raw = db.getMeta(key) ?: return map
-        try {
-            val obj = JSONObject(raw)
-            obj.keys().forEach { k -> map[k] = obj.optString(k) }
-        } catch (e: Exception) {
-            // 存的不是合法 JSON 就当没有，别让课表页崩掉
-        }
-        return map
+    /** 单次备注的键：这一节课的真实日期 + 节次段 + 课程名。 */
+    private fun onceId(entry: ScheduleText.Entry): String {
+        val date = dateOf(entry.day) ?: return ""
+        return ScheduleNote.onceId(date, ScheduleNote.slotOfJie(entry.jie), entry.course)
     }
 
-    private fun writeNoteMap(key: String, map: Map<String, String>) {
-        val obj = JSONObject()
-        map.forEach { (k, v) -> obj.put(k, v) }
-        db.setMeta(key, obj.toString())
+    /** 「周一」→ 当前这一周的 yyyy-MM-dd；算不出来返回 null。 */
+    private fun dateOf(day: String): String? {
+        val index = DAYS.indexOf(day)
+        if (index < 0) return null
+        return ScheduleNote.WEEK1_MONDAY.plusWeeks((week - 1).toLong()).plusDays(index.toLong()).toString()
     }
 
-    /** 底部上滑的备注面板：两个输入框既是显示也是修改，点「完成」或点外面就存。 */
+    /** 一节课的备注：单次优先，没有就退回长期。 */
+    private fun noteFor(entry: ScheduleText.Entry): String {
+        val once = onceId(entry)
+        if (once.isNotEmpty()) currentNotes[once]?.let { if (it.isNotBlank()) return it }
+        return currentNotes[longId(entry)] ?: ""
+    }
+
+    private fun notes(): Map<String, String> = db.scheduleNoteMap()
+
+    /**
+     * 备注指纹：键排序后拼「长度:内容」。
+     * 不用 hashCode——碰撞的后果是「电脑端改了备注、手机端不刷新」，这是用户看得见的错；
+     * 带长度前缀则连「正文里出现分隔符」也不会撞。
+     */
+    private fun noteFingerprint(map: Map<String, String>): String =
+        map.entries.sortedBy { it.key }
+            .joinToString(";") { it.key.length.toString() + ":" + it.key + it.value.length.toString() + ":" + it.value }
+
+    /**
+     * 课程详情 / 备注面板：从屏幕下方居中滑入，关闭时原路滑下。
+     * 底部半屏面板配合上滑+淡入，比卡片长成更轻、不牵动课表网格。
+     */
     private fun showNoteSheet(entry: ScheduleText.Entry) {
-        val onceInput = input("单次备注（只在第 $week 周显示）", InputType.TYPE_CLASS_TEXT)
-        onceInput.setText(notesOnce()[onceKey(entry)] ?: "")
+        val saved = notes()
+        val day = dateOf(entry.day)
+        val onceInput = input(
+            if (day != null) "单次备注（只在 $day 这一节显示）" else "单次备注（只在这一节显示）",
+            InputType.TYPE_CLASS_TEXT,
+        )
+        onceInput.setText(onceId(entry).let { saved[it] } ?: "")
         val longInput = input("长期备注（本学期每周都显示）", InputType.TYPE_CLASS_TEXT)
-        longInput.setText(notesLong()[slotKey(entry)] ?: "")
+        longInput.setText(saved[longId(entry)] ?: "")
 
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -685,23 +784,53 @@ class ScheduleActivity : Activity() {
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
         dialog.setOnDismissListener { saveNotes(entry, onceInput, longInput); render() }
-        (sheet.getChildAt(sheet.childCount - 1)).setOnClickListener { dialog.dismiss() }
+
+        var closing = false
+        fun playClose() {
+            if (closing) return
+            closing = true
+            sheet.animate()
+                .translationY(sheet.height.toFloat())
+                .alpha(0f)
+                .setDuration(180)
+                .setInterpolator(android.view.animation.AccelerateInterpolator())
+                .withEndAction { dialog.dismiss() }
+                .start()
+        }
+        // 完成按钮与返回键都走滑下动画；点面板外仍是直接关掉（不挡正常取消习惯）。
+        (sheet.getChildAt(sheet.childCount - 1)).setOnClickListener { playClose() }
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                playClose()
+                true
+            } else false
+        }
         dialog.show()
+        // 从下方居中滑入 + 淡入：整块面板自下而上浮起，落定在底部。
         sheet.post {
             sheet.translationY = sheet.height.toFloat()
-            sheet.animate().translationY(0f).setDuration(200).start()
+            sheet.alpha = 0f
+            sheet.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(240)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
         }
     }
 
+    /**
+     * 落盘两份备注。空文本 = 打墓碑，同步时电脑端也会跟着删；
+     * 只有内容真的变了才写，避免关一次面板就顶一次 updated_at 把电脑端改的覆盖掉。
+     */
     private fun saveNotes(entry: ScheduleText.Entry, onceInput: EditText, longInput: EditText) {
-        val once = notesOnce()
-        val long = notesLong()
+        val saved = notes()
         val one = onceInput.text.toString().trim()
         val forever = longInput.text.toString().trim()
-        if (one.isBlank()) once.remove(onceKey(entry)) else once[onceKey(entry)] = one
-        if (forever.isBlank()) long.remove(slotKey(entry)) else long[slotKey(entry)] = forever
-        writeNoteMap("schedule_note_once", once)
-        writeNoteMap("schedule_note_long", long)
+
+        val once = onceId(entry)
+        if (once.isNotEmpty() && saved[once].orEmpty() != one) db.saveScheduleNote(once, one)
+        if (saved[longId(entry)].orEmpty() != forever) db.saveScheduleNote(longId(entry), forever)
     }
 
     private fun ensureWeek() {
@@ -713,10 +842,9 @@ class ScheduleActivity : Activity() {
 
     private fun saveWeek() = db.setMeta("schedule_week", week.toString())
 
-    /** 学期第 1 周从 2026-09-07（周一）算起。 */
+    /** 学期第 1 周从 ScheduleNote.WEEK1_MONDAY（周一）算起，与电脑端 schedule.json 的 week1Monday 一致。 */
     private fun currentWeek(): Int {
-        val start = LocalDate.of(2026, 9, 7).toEpochDay()
-        val days = LocalDate.now().toEpochDay() - start
+        val days = LocalDate.now().toEpochDay() - ScheduleNote.WEEK1_MONDAY.toEpochDay()
         return ((days / 7) + 1).toInt().coerceIn(1, MAX_WEEK)
     }
 
@@ -725,7 +853,7 @@ class ScheduleActivity : Activity() {
      * 只取月和日：年份在这一屏里没有信息量，宽度也只有一列那么点。
      */
     private fun weekDates(): List<String> {
-        val monday = LocalDate.of(2026, 9, 7).plusWeeks((week - 1).toLong())
+        val monday = ScheduleNote.WEEK1_MONDAY.plusWeeks((week - 1).toLong())
         return (0..6).map { offset ->
             val d = monday.plusDays(offset.toLong())
             "${d.monthValue}.${d.dayOfMonth}"
@@ -906,6 +1034,23 @@ class ScheduleActivity : Activity() {
          */
         const val TOP_PADDING_DP = 10
         val DAYS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+        /**
+         * 每一节的开始 / 结束时刻，下标 0 = 第 1 节。
+         * 与 PC 端 ScheduleViewModel.PeriodRows、ScheduleImporter.Periods 同一份佛山校区连排作息：
+         * 1-2 节 08:30–10:00、3-4 节 10:20–11:50、5-6 节 14:00–15:30、
+         * 7-8 节 15:50–17:20、9-10 节 18:30–20:00、11-12 节 20:20–21:50。
+         * 一个连排段 90 分钟装两节，所以每节 45 分钟、段内首尾相接，由此拆出逐节时刻。
+         * 改这里就等于改手机端左轴的显示；PC 端那两处要跟着一起改，别只改一边。
+         */
+        val PERIOD_TIMES = listOf(
+            "08:30" to "09:15", "09:15" to "10:00",
+            "10:20" to "11:05", "11:05" to "11:50",
+            "14:00" to "14:45", "14:45" to "15:30",
+            "15:50" to "16:35", "16:35" to "17:20",
+            "18:30" to "19:15", "19:15" to "20:00",
+            "20:20" to "21:05", "21:05" to "21:50",
+        )
 
         /** 同名课程取同一个色，不同课基本不同色。 */
         val COURSE_COLORS = intArrayOf(

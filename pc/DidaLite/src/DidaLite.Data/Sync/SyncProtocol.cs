@@ -29,6 +29,13 @@ public sealed class SyncRequest
 
     /// <summary>便签游标：上一轮拿到的最大便签 rev。老客户端不带这个字段，按 0 处理。</summary>
     public long NoteSince { get; set; }
+
+    /// <summary>
+    /// 课表备注（长期 + 单次），**每次上传本地全量快照**（含墓碑）。
+    /// 与任务同一口径：备注总共几十条，全量比增量更不容易漏，
+    /// 服务器逐条按 updated_at 合并后也回一份全量。老客户端不带这个字段，反序列化后是空表。
+    /// </summary>
+    public List<ScheduleNoteItem> ScheduleNotes { get; set; } = [];
 }
 
 /// <summary>手机端上报的一条闹钟改动。</summary>

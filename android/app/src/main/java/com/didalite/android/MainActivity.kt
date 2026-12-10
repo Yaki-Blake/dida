@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var summaryView: TextView
     private lateinit var resultTime: TextView
     private lateinit var changeBox: LinearLayout
+    private lateinit var syncButton: TextView
     private val actionButtons = mutableListOf<TextView>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,7 +79,8 @@ class MainActivity : Activity() {
             setOnClickListener { openSettings() }
         }, gapParams(start = 6))
         // 「同步」固定在标题行最右端：与便签页、闹钟页保持一致
-        titleRow.addView(actionButton("同步", primary = true, small = true) { doSync() }, gapParams(start = 6))
+        syncButton = actionButton("同步", primary = true, small = true) { doSync() }
+        titleRow.addView(syncButton, gapParams(start = 6))
         column.addView(titleRow)
 
         statusView = TextView(this).apply {
@@ -132,7 +134,7 @@ class MainActivity : Activity() {
         column.addView(resultHead)
 
         summaryView = TextView(this).apply {
-            text = "点右上角「同步」，两边的改动会合到一起"
+            text = ""
             textSize = 14f
             typeface = Ui.body
             setTextColor(Ui.MUTED)
@@ -145,14 +147,6 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, 0)
         }
         column.addView(changeBox)
-
-        column.addView(TextView(this).apply {
-            text = "同步只搬数据，提醒由手机本地排程，断网也会响。"
-            textSize = 12f
-            typeface = Ui.body
-            setTextColor(Ui.MUTED)
-            setPadding(0, dp(28), 0, 0)
-        })
 
         root.addView(column)
         return root
@@ -276,26 +270,38 @@ class MainActivity : Activity() {
             // 直接拿它的 size 当「下载条数」，每条同步都会报「下载 146 条」，
             // 用户会以为在反复重复下载。downloadedTasks 已按 updated_at 变没变筛过，只算它。
             val downloaded = downloadedTasks.size
-            val sb = StringBuilder("上传任务 $uploaded 条，下载任务 $downloaded 条")
+            // dirtyNotes 是「全量便签快照」，恒非空——拿它判断会每次都多报「便签 上传 0 / 下载 0 条」
+            val noteTouched = noteUploaded > 0 || noteChanges > 0
+            // 日历导入 / 删除是本地动作，不算「同步搬了多少条」：
+            // 否则一轮里只要导入过日历，就会打印「上传任务 0 条，下载任务 0 条」，看着像没生效。
+            // 同理，闹钟 / 便签有变化但任务没搬动时，也不能说成「上传任务 0 条」——
+            // 那与用户报障时的画面一字不差：明明同步成功，看起来却像没做事。
+            val tasksMoved = uploaded > 0 || downloadedTasks.isNotEmpty() || payload.rejected.isNotEmpty()
+            val channelsOnly = !tasksMoved && (alarmOps.isNotEmpty() || alarmChanged || noteTouched)
+            val movedNothing = !tasksMoved && !channelsOnly
+            val sb = StringBuilder(
+                when {
+                    movedNothing -> "已是最新，两端一致"
+                    channelsOnly -> "已同步"
+                    else -> "上传任务 $uploaded 条，下载任务 $downloaded 条"
+                }
+            )
             if (imported > 0) sb.append("，日历导入 $imported 条")
             if (deleted > 0) sb.append("（含删除 $deleted 条）")
             if (cal.removed > 0) sb.append("，日历删除 ${cal.removed} 条")
-            if (alarmOps.isNotEmpty()) sb.append("，闹钟改动 ${alarmOps.size} 个")
-            if (alarmChanged) sb.append("，闹钟 ${payload.alarms.size} 个")
-            // dirtyNotes 是「全量便签快照」，恒非空——拿它判断会每次都多报「便签 上传 0 / 下载 0 条」
-            val noteTouched = noteUploaded > 0 || noteChanges > 0
-            if (noteTouched) {
-                sb.append("，便签 上传 $noteUploaded / 下载 $noteChanges 条")
+            if (channelsOnly || !movedNothing) {
+                if (alarmOps.isNotEmpty()) sb.append("，闹钟改动 ${alarmOps.size} 个")
+                if (alarmChanged) sb.append("，闹钟 ${payload.alarms.size} 个")
+                if (noteTouched) {
+                    sb.append("，便签 上传 $noteUploaded / 下载 $noteChanges 条")
+                }
             }
-            val noChange = uploaded == 0 && downloadedTasks.isEmpty() &&
-                alarmOps.isEmpty() && !alarmChanged && payload.rejected.isEmpty() &&
-                !noteTouched && cal.removed == 0 && imported == 0
-            // 日历权限没给时导入被静默跳过：不说明白，用户只会看到「没有变化」，
+            // 日历权限没给时导入被静默跳过：不说明白，用户只会看到「已是最新」，
             // 以为同步坏了——本次报障就是这个症状。
             val hint = if (checkSelfPermission(Manifest.permission.READ_CALENDAR)
                 != PackageManager.PERMISSION_GRANTED
             ) "\n没有「日历」权限，读不到手机日历里的日程。去「设置 → 系统日历」授权后再同步。" else ""
-            Outcome((if (noChange) "已是最新，没有变化" else sb.toString()) + hint, rows)
+            Outcome(sb.toString() + hint, rows)
         }
     }
 
@@ -360,6 +366,8 @@ class MainActivity : Activity() {
 
     private fun runAsync(label: String, work: () -> Outcome) {
         setBusy(true)
+        // 回执第一步：按钮自己进入「同步中」态，让「我点了、它在做」当场可见
+        syncButton.text = label
         summaryView.text = "$label…"
         Thread {
             var done = false
@@ -384,7 +392,16 @@ class MainActivity : Activity() {
                 renderChanges(outcome.rows)
                 if (done) {
                     db.setMeta("last_sync_at", System.currentTimeMillis().toString())
+                    // 回执第三步：时间戳「刚刚」淡入，而不是瞬间替换
                     resultTime.text = "刚刚"
+                    resultTime.alpha = 0f
+                    resultTime.animate().alpha(1f).setDuration(320).start()
+                    // 回执第二步：按钮翻成「✓ 已同步」，停一会儿再恢复，成功反馈落在被点的按钮上
+                    syncButton.text = "✓ 已同步"
+                    syncButton.postDelayed({ syncButton.text = "同步" }, 1400)
+                } else {
+                    // 失败或掉登录：按钮立刻恢复原样，别让「已同步」骗人
+                    syncButton.text = "同步"
                 }
                 updateStatus()
                 // 留半秒让用户看清提示再跳，避免「点了没反应」的错觉

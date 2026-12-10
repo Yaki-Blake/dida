@@ -89,6 +89,7 @@ internal static class Program
         IUserStore users = new LocalUserStore(store.DbPath);
         IAlarmStore alarms = new LocalAlarmStore(store.DbPath);
         INoteStore notes = new LocalNoteStore(store.DbPath);
+        IScheduleNoteStore scheduleNotes = new LocalScheduleNoteStore(store.DbPath);
 
         var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
 
@@ -108,7 +109,7 @@ internal static class Program
 
         Console.WriteLine();
 
-        var api = new Api(tasks, users, alarms, notes, null, options);
+        var api = new Api(tasks, users, alarms, notes, scheduleNotes, null, options);
         api.Run();
         return 0;
     }

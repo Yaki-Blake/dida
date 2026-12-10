@@ -45,6 +45,8 @@ class NotesActivity : Activity() {
 
     /** 多选状态：长按任意一条进入，列表重建时靠 id 保留勾选。 */
     private var selectMode = false
+    // 上次渲染时是否处于选择模式：变化时给列表做一次进出淡入，普通勾选刷新不触发
+    private var lastSelectMode = false
     private val selected = linkedSetOf<String>()
 
     private lateinit var titleInput: EditText
@@ -132,16 +134,6 @@ class NotesActivity : Activity() {
 
         column.addView(if (selectMode) selectHeader() else normalHeader())
 
-        if (selectMode) {
-            column.addView(TextView(this).apply {
-                text = "勾选后点「分享」导出，或「删除」清掉"
-                textSize = 12f
-                typeface = Ui.body
-                setTextColor(Ui.MUTED)
-                setPadding(0, dpx(8), 0, 0)
-            })
-        }
-
         // 全选 / 删除 贴在顶部，条目多的时候不用滚到底
         if (selectMode) column.addView(selectActions(), topGap(12))
 
@@ -167,6 +159,25 @@ class NotesActivity : Activity() {
             addView(column)
         }
         setContentView(NavBar.wrap(this, scroll, NavBar.NOTES))
+        // 进出选择模式：列表整体淡入上移一次，让模式切换有交代；普通勾选刷新不带动画
+        if (selectMode != lastSelectMode) {
+            lastSelectMode = selectMode
+            animateListIn(column)
+        }
+    }
+
+    /** 选择模式进出时列表逐条淡入上移，stagger 有上限。 */
+    private fun animateListIn(list: LinearLayout) {
+        for (i in 0 until list.childCount) {
+            val v = list.getChildAt(i)
+            v.alpha = 0f
+            v.translationY = dpx(10).toFloat()
+            v.animate().alpha(1f).translationY(0f)
+                .setDuration(220)
+                .setStartDelay((i.coerceAtMost(8) * 22).toLong())
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        }
     }
 
     private fun normalHeader(): View {

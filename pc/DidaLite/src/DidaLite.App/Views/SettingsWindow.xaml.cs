@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using DidaLite.App.Services;
 using DidaLite.App.ViewModels;
@@ -16,20 +17,26 @@ public partial class SettingsWindow : Window
     private readonly MainViewModel _vm;
     private readonly Func<ModifierKeys, Key, bool> _applyHotkey;
     private readonly Func<bool, bool> _setHotkeyEnabled;
+    private readonly AppShortcuts _shortcuts;
 
     private bool _capturingHotkey;
+
+    /// <summary>正在录制的自定义动作；null 表示录的是全局唤起键。</summary>
+    private ShortcutAction? _capturingAction;
+    private string _capturingOriginal = string.Empty;
 
     /// <summary>录制前的有效快捷键，Esc 或关窗时用它恢复。</summary>
     private string _effectiveHotkey;
 
     public SettingsWindow(MainViewModel vm, Func<ModifierKeys, Key, bool> applyHotkey,
-        Func<bool, bool> setHotkeyEnabled)
+        Func<bool, bool> setHotkeyEnabled, AppShortcuts shortcuts)
     {
         InitializeComponent();
 
         _vm = vm;
         _applyHotkey = applyHotkey;
         _setHotkeyEnabled = setHotkeyEnabled;
+        _shortcuts = shortcuts;
         _effectiveHotkey = vm.HotkeyText;
 
         DataContext = vm;
@@ -39,6 +46,7 @@ public partial class SettingsWindow : Window
         RemoteUserBox.Text = MainViewModel.RemoteUserName;
 
         RefreshLoginUi();
+        RefreshShortcutButtons();
         PreviewKeyDown += OnPreviewKeyDown;
     }
 
@@ -178,8 +186,40 @@ public partial class SettingsWindow : Window
         if (_capturingHotkey) return;
 
         _capturingHotkey = true;
+        _capturingAction = null;
         _effectiveHotkey = _vm.HotkeyText;
         _vm.HotkeyText = "请按组合键…";
+    }
+
+    /// <summary>点某个自定义动作的按钮开始录制。</summary>
+    private void ShortcutButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_capturingHotkey || sender is not Button button) return;
+        if (!Enum.TryParse(button.Tag as string, out ShortcutAction action)) return;
+
+        _capturingHotkey = true;
+        _capturingAction = action;
+        _capturingOriginal = _shortcuts.Text(action);
+        button.Content = "请按组合键…";
+    }
+
+    /// <summary>右键 / 长按清除某条自定义快捷键。这里用按钮右键，简单直接。</summary>
+    private void ShortcutButton_RightClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (sender is not Button button) return;
+        if (!Enum.TryParse(button.Tag as string, out ShortcutAction action)) return;
+
+        _shortcuts.Clear(action);
+        button.Content = AppShortcuts.EmptyText;
+        e.Handled = true;
+    }
+
+    private void RefreshShortcutButtons()
+    {
+        ShortcutFocus.Content = _shortcuts.Text(ShortcutAction.Focus);
+        ShortcutSettings.Content = _shortcuts.Text(ShortcutAction.Settings);
+        ShortcutNotes.Content = _shortcuts.Text(ShortcutAction.Notes);
+        ShortcutSync.Content = _shortcuts.Text(ShortcutAction.Sync);
     }
 
     /// <summary>
@@ -218,7 +258,11 @@ public partial class SettingsWindow : Window
         if (e.Key == Key.Escape)
         {
             _capturingHotkey = false;
-            _vm.HotkeyText = _effectiveHotkey;
+            if (_capturingAction is { } cancelled)
+                RefreshShortcutButtons();      // 取消：恢复原显示
+            else
+                _vm.HotkeyText = _effectiveHotkey;
+            _capturingAction = null;
             return;
         }
 
@@ -228,9 +272,37 @@ public partial class SettingsWindow : Window
             or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin)
             return;
 
-        // 不带修饰键会把单个字母变成全局热键，等于废掉系统里这个键
+        // 不带修饰键：全局键会废掉系统单键，自定义键也不收（避免和方向键等冲突）
         var modifiers = Keyboard.Modifiers;
         if (modifiers == ModifierKeys.None) return;
+
+        // 自定义动作：录进 AppShortcuts，不占用系统级热键
+        if (_capturingAction is { } action)
+        {
+            if (!_shortcuts.Set(action, modifiers, key))
+            {
+                // 冲突：短暂提示后恢复原值
+                RefreshShortcutButtons();
+                var btn = action switch
+                {
+                    ShortcutAction.Focus => ShortcutFocus,
+                    ShortcutAction.Settings => ShortcutSettings,
+                    ShortcutAction.Notes => ShortcutNotes,
+                    ShortcutAction.Sync => ShortcutSync,
+                    _ => ShortcutFocus,
+                };
+                var before = btn.Content;
+                btn.Content = "组合冲突";
+                _ = RestoreLater(btn, before);
+            }
+            else
+            {
+                RefreshShortcutButtons();
+            }
+            _capturingHotkey = false;
+            _capturingAction = null;
+            return;
+        }
 
         if (!_applyHotkey(modifiers, key))
         {
@@ -245,9 +317,19 @@ public partial class SettingsWindow : Window
         _effectiveHotkey = _vm.HotkeyText;
     }
 
+    private async Task RestoreLater(Button button, object? text)
+    {
+        await Task.Delay(1200);
+        button.Content = text;
+    }
+
     protected override void OnClosed(EventArgs e)
     {
-        if (_capturingHotkey) _vm.HotkeyText = _effectiveHotkey;
+        if (_capturingHotkey)
+        {
+            if (_capturingAction is not null) RefreshShortcutButtons();
+            else _vm.HotkeyText = _effectiveHotkey;
+        }
 
         base.OnClosed(e);
     }

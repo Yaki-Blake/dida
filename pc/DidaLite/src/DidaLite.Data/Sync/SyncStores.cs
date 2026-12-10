@@ -58,6 +58,23 @@ public interface INoteStore
 }
 
 /// <summary>
+/// 同步服务端的课表备注库。与便签同构（逐条增量 + 墓碑 + 时间戳裁决 + 独立 rev 空间），
+/// 键的语义由客户端定：长期备注 <c>long:课程名</c>、单次备注 <c>once:日期|节次|课程名</c>。
+/// 服务端只当不透明字符串存取，不解析含义。
+/// </summary>
+public interface IScheduleNoteStore
+{
+    /// <summary>读取该用户全部课表备注快照（含墓碑）——全量同步用，不看游标。</summary>
+    Task<IReadOnlyList<ScheduleNoteItem>> GetAllAsync(int userId, CancellationToken ct = default);
+
+    /// <summary>该用户当前最大课表备注 rev，用作客户端游标上限。</summary>
+    Task<long> GetMaxRevAsync(int userId, CancellationToken ct = default);
+
+    /// <summary>写入该用户的一批备注改动：逐条裁决、分配新 rev。</summary>
+    Task<ApplyResult> ApplyAsync(int userId, IEnumerable<ScheduleNoteItem> changes, CancellationToken ct = default);
+}
+
+/// <summary>
 /// 同步账号的读写契约。多用户版：用户名唯一，密码只存 PBKDF2 派生值；
 /// 登录时用户名不存在则自动注册（隐式注册），存在且密码正确才换发 token。
 /// token 按用户独立保存，一个用户重新登录不会顶掉其他人。

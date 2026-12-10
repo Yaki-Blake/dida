@@ -2,8 +2,11 @@ using System.IO;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using DidaLite.Core;
+using DidaLite.Core.Models;
+using DidaLite.Data.Sync;
 
 namespace DidaLite.App.Services;
 
@@ -14,24 +17,37 @@ namespace DidaLite.App.Services;
 /// 不去碰用户真实的 schedule_notes.json。生产代码走 <see cref="ScheduleNotes"/> 那个静态门面。
 /// </para>
 /// <para>
-/// <b>长期备注</b>按课程名存：同一门课每次上课看到同一份。
-/// <b>单次备注</b>按「日期 + 节次 + 课程名」存：只对某一天的某一次课生效。
-/// 单次键刻意不含 uid——uid 里编了教室与周次，换教室或重新同步就会变；也不含时刻，
-/// 调课改时间不算换课。
+/// <b>键的语义就是同步协议里那一套</b>（见 <see cref="ScheduleNoteItem"/>）：
+/// 长期备注按课程名，单次备注按「日期 + 节次段 + 课程名」。手机端照这份规则算键，
+/// 两端写下的备注才能对上同一条。
+/// </para>
+/// <para>
+/// 每条备注带 <c>updatedAt</c> 与 <c>rev</c>：前者是两端冲突的唯一裁决依据，
+/// 后者是服务端发号的版本。删除留墓碑（<c>deleted</c>）而不是直接抹掉，
+/// 否则另一端「没收到」会被当成「没改过」，删掉的备注会自己长回来。
 /// </para>
 /// </summary>
-public sealed class ScheduleNoteStore
+public sealed class ScheduleNoteStore : IScheduleNoteHost
 {
+    /// <summary>一条备注。字段与 <see cref="ScheduleNoteItem"/> 一一对应，只是键不进文件（键就是字典的 key）。</summary>
+    private sealed class Entry
+    {
+        [JsonPropertyName("body")] public string Body { get; set; } = string.Empty;
+        [JsonPropertyName("deleted")] public bool Deleted { get; set; }
+        [JsonPropertyName("updatedAt")] public long UpdatedAt { get; set; }
+        [JsonPropertyName("rev")] public long Rev { get; set; }
+    }
+
     private sealed class NoteFile
     {
-        [JsonPropertyName("version")] public int Version { get; set; } = 2;
+        [JsonPropertyName("version")] public int Version { get; set; } = 3;
 
-        /// <summary>长期备注：课程名 → 正文。字段名与旧版一致，老文件可直接读。</summary>
-        [JsonPropertyName("notes")] public Dictionary<string, string> Notes { get; set; } =
+        /// <summary>长期备注：课程名 → 备注。</summary>
+        [JsonPropertyName("notes")] public Dictionary<string, Entry> Notes { get; set; } =
             new(StringComparer.Ordinal);
 
-        /// <summary>单次备注：「日期|节次|课程名」→ 正文。旧文件没有这个字段，读出来是空表。</summary>
-        [JsonPropertyName("once")] public Dictionary<string, string> Once { get; set; } =
+        /// <summary>单次备注：「日期|节次段|课程名」→ 备注。</summary>
+        [JsonPropertyName("once")] public Dictionary<string, Entry> Once { get; set; } =
             new(StringComparer.Ordinal);
     }
 
@@ -46,8 +62,8 @@ public sealed class ScheduleNoteStore
 
     private readonly object _gate = new();
     private readonly string _path;
-    private Dictionary<string, string> _long = new(StringComparer.Ordinal);
-    private Dictionary<string, string> _once = new(StringComparer.Ordinal);
+    private Dictionary<string, Entry> _long = new(StringComparer.Ordinal);
+    private Dictionary<string, Entry> _once = new(StringComparer.Ordinal);
 
     /// <summary>
     /// 指向指定文件。文件不存在或读坏时保持空表并记一条调试日志——备注丢了不该拦住程序启动。
@@ -60,28 +76,43 @@ public sealed class ScheduleNoteStore
 
     public string Path => _path;
 
-    public int LongCount { get { lock (_gate) return _long.Count; } }
+    /// <summary>有条目的长期备注数（墓碑不算）。</summary>
+    public int LongCount { get { lock (_gate) return _long.Values.Count(Live); } }
 
-    public int OnceCount { get { lock (_gate) return _once.Count; } }
+    /// <summary>有条目的单次备注数（墓碑不算）。</summary>
+    public int OnceCount { get { lock (_gate) return _once.Values.Count(Live); } }
 
-    private (Dictionary<string, string> Long, Dictionary<string, string> Once) Read()
+    private static bool Live(Entry e) => !e.Deleted && !string.IsNullOrWhiteSpace(e.Body);
+
+    // ---------------- 读盘 ----------------
+
+    private (Dictionary<string, Entry> Long, Dictionary<string, Entry> Once) Read()
     {
         var empty = (
-            new Dictionary<string, string>(StringComparer.Ordinal),
-            new Dictionary<string, string>(StringComparer.Ordinal));
+            new Dictionary<string, Entry>(StringComparer.Ordinal),
+            new Dictionary<string, Entry>(StringComparer.Ordinal));
 
         try
         {
             if (!File.Exists(_path)) return empty;
 
-            var file = JsonSerializer.Deserialize<NoteFile>(
-                File.ReadAllText(_path, Encoding.UTF8), JsonOptions);
-            if (file is null) return empty;
+            var raw = File.ReadAllText(_path, Encoding.UTF8);
+            if (string.IsNullOrWhiteSpace(raw)) return empty;
 
-            // 旧文件只有 notes（长期备注），Once 缺失时就是空表——无需迁移动作
-            return (
-                file.Notes is { } n ? new Dictionary<string, string>(n, StringComparer.Ordinal) : empty.Item1,
-                file.Once is { } o ? new Dictionary<string, string>(o, StringComparer.Ordinal) : empty.Item2);
+            // 用 JsonNode 而不是强类型反序列化：v1/v2 的 notes 是「键 → 字符串」，
+            // v3 是「键 → 对象」，两种格式得在同一遍里认出来，老文件才不会读丢。
+            var root = JsonNode.Parse(raw) as JsonObject;
+            if (root is null) return empty;
+
+            var stamp = new DateTimeOffset(File.GetLastWriteTimeUtc(_path)).ToUnixTimeMilliseconds();
+
+            // 老文件里的单次键是「日期|节次|课程名」，课程名可能带多余空白；
+            // 读进来就按本端口径归一，否则 GetOnce 算出的键和文件里的键对不上。
+            var once = new Dictionary<string, Entry>(StringComparer.Ordinal);
+            foreach (var (key, entry) in ReadLayer(root["once"], stamp))
+                once[NormalizeOnceKey(key)] = entry;
+
+            return (ReadLayer(root["notes"], stamp), once);
         }
         catch (Exception ex)
         {
@@ -90,53 +121,81 @@ public sealed class ScheduleNoteStore
         }
     }
 
+    /// <summary>
+    /// 读一层备注。老版本这里存的是纯字符串（没有时间戳与版本），
+    /// 迁移时补一个「文件最后写入时间」当 updatedAt——这样老备注会被当成最近改过的，
+    /// 首次同步推上去后，手机端那些更早的同名备注会让位给电脑端这份。
+    /// </summary>
+    private static Dictionary<string, Entry> ReadLayer(JsonNode? node, long legacyStamp)
+    {
+        var map = new Dictionary<string, Entry>(StringComparer.Ordinal);
+        if (node is not JsonObject obj) return map;
+
+        foreach (var (key, value) in obj)
+        {
+            if (string.IsNullOrWhiteSpace(key)) continue;
+
+            if (value is JsonValue scalar && scalar.TryGetValue<string>(out var text))
+            {
+                // v1/v2：直接是正文
+                if (string.IsNullOrWhiteSpace(text)) continue;
+                map[key] = new Entry { Body = text, UpdatedAt = legacyStamp };
+                continue;
+            }
+
+            if (value is not JsonObject item) continue;
+
+            var entry = new Entry
+            {
+                Body = item["body"]?.GetValue<string>() ?? string.Empty,
+                Deleted = item["deleted"]?.GetValue<bool>() ?? false,
+                UpdatedAt = item["updatedAt"]?.GetValue<long>() ?? legacyStamp,
+                Rev = item["rev"]?.GetValue<long>() ?? 0,
+            };
+
+            // 既没正文也不是墓碑的行没有意义，丢掉
+            if (!entry.Deleted && string.IsNullOrWhiteSpace(entry.Body)) continue;
+            map[key] = entry;
+        }
+
+        return map;
+    }
+
     // ---------------- 长期备注（按课程名） ----------------
 
     public string GetLong(string course)
     {
         if (string.IsNullOrWhiteSpace(course)) return string.Empty;
-        lock (_gate) return _long.TryGetValue(course.Trim(), out var text) ? text : string.Empty;
+        lock (_gate)
+        {
+            return _long.TryGetValue(course.Trim(), out var e) && Live(e) ? e.Body : string.Empty;
+        }
     }
 
     public bool HasLong(string course) => !string.IsNullOrWhiteSpace(GetLong(course));
 
     /// <summary>写长期备注；空文本视为删除这一条。返回是否落盘成功。</summary>
-    public bool SetLong(string course, string? text)
-    {
-        course = (course ?? string.Empty).Trim();
-        if (course.Length == 0) return false;
-
-        lock (_gate)
-        {
-            var next = new Dictionary<string, string>(_long, StringComparer.Ordinal);
-            if (string.IsNullOrWhiteSpace(text)) next.Remove(course);
-            else next[course] = text!;
-
-            if (!Write(next, _once)) return false;
-            _long = next;
-            return true;
-        }
-    }
+    public bool SetLong(string course, string? text) => Set(_long, CourseKey(course), text);
 
     public bool RemoveLong(string course) => SetLong(course, null);
 
     // ---------------- 单次备注（按某一天的一节课） ----------------
 
     /// <summary>
-    /// 单次备注的键：日期 + 节次 + 课程名。
+    /// 单次备注的键：日期 + 节次段 + 课程名，与手机端算出来的完全一致。
     /// 不含 uid（uid 里编了教室与周次，换教室会变），也不含时刻（调课改时间不算换课）。
     /// </summary>
     public static string OnceKey(string date, int slot, string course) =>
-        $"{date?.Trim()}|{slot}|{(course ?? string.Empty).Trim()}";
+        ScheduleNoteItem.OnceId(date, slot, course)[ScheduleNoteItem.OncePrefix.Length..];
 
     /// <summary>单次备注的键，直接从事件取。</summary>
     public static string OnceKey(ScheduleEvent e) =>
-        OnceKey(e.Date, Math.Clamp(e.Slot, 1, 12), e.Name);
+        OnceKey(e.Date, e.Slot, e.Name);
 
     public string GetOnce(string key)
     {
         if (string.IsNullOrWhiteSpace(key)) return string.Empty;
-        lock (_gate) return _once.TryGetValue(key, out var text) ? text : string.Empty;
+        lock (_gate) return _once.TryGetValue(NormalizeOnceKey(key), out var e) && Live(e) ? e.Body : string.Empty;
     }
 
     public string GetOnce(ScheduleEvent e) => GetOnce(OnceKey(e));
@@ -144,29 +203,59 @@ public sealed class ScheduleNoteStore
     public bool HasOnce(ScheduleEvent e) => !string.IsNullOrWhiteSpace(GetOnce(e));
 
     /// <summary>写单次备注；空文本视为删除这一条。返回是否落盘成功。</summary>
-    public bool SetOnce(string key, string? text)
+    public bool SetOnce(string key, string? text) =>
+        Set(_once, string.IsNullOrWhiteSpace(key) ? key : NormalizeOnceKey(key), text);
+
+    public bool RemoveOnce(string key) => SetOnce(key, null);
+
+    // ---------------- 写入 ----------------
+
+    /// <summary>长期备注的字典键：与同步协议同一套归一化，两端口径一致才对得上。</summary>
+    private static string CourseKey(string? course) => ScheduleNoteItem.NormalizeCourse(course);
+
+    /// <summary>
+    /// 写一条。空正文 = 打墓碑（保留时间戳与 rev，让另一端也删掉），
+    /// 非空 = 正常改写并顶新时间戳。
+    /// </summary>
+    private bool Set(Dictionary<string, Entry> layer, string? rawKey, string? text)
     {
-        key = (key ?? string.Empty).Trim();
+        var key = (rawKey ?? string.Empty).Trim();
         if (key.Length == 0) return false;
 
         lock (_gate)
         {
-            var next = new Dictionary<string, string>(_once, StringComparer.Ordinal);
-            if (string.IsNullOrWhiteSpace(text)) next.Remove(key);
-            else next[key] = text!;
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var next = new Dictionary<string, Entry>(layer, StringComparer.Ordinal);
 
-            if (!Write(_long, next)) return false;
-            _once = next;
+            next.TryGetValue(key, out var old);
+            var blank = string.IsNullOrWhiteSpace(text);
+
+            // 已经是墓碑且这次也是清空：没有实际变化，不写盘也不顶时间戳
+            if (blank && old is { Deleted: true }) return true;
+
+            // 从来没有过、这次也是清空：不留墓碑。否则每点一次「清空」就往快照和服务器塞一条空壳
+            if (blank && old is null) return true;
+
+            next[key] = new Entry
+            {
+                Body = blank ? string.Empty : text!,
+                Deleted = blank,
+                UpdatedAt = now,
+                Rev = old?.Rev ?? 0,
+            };
+
+            var isLong = ReferenceEquals(layer, _long);
+            var ok = isLong ? Write(next, _once) : Write(_long, next);
+            if (!ok) return false;
+
+            if (isLong) _long = next;
+            else _once = next;
             return true;
         }
     }
 
-    public bool RemoveOnce(string key) => SetOnce(key, null);
-
-    // ---------------- 落盘与标记 ----------------
-
     /// <summary>写入磁盘。调用方必须已持有锁。</summary>
-    private bool Write(Dictionary<string, string> longNotes, Dictionary<string, string> onceNotes)
+    private bool Write(Dictionary<string, Entry> longNotes, Dictionary<string, Entry> onceNotes)
     {
         try
         {
@@ -175,7 +264,7 @@ public sealed class ScheduleNoteStore
 
             File.WriteAllText(_path, JsonSerializer.Serialize(new NoteFile
             {
-                Version = 2,
+                Version = 3,
                 Notes = longNotes,
                 Once = onceNotes,
             }, JsonOptions), Utf8NoBom);
@@ -188,6 +277,8 @@ public sealed class ScheduleNoteStore
         }
     }
 
+    // ---------------- 标记回写 ----------------
+
     /// <summary>把「有长期备注 / 有单次备注」两个标记写回内存事件，返回被标记的事件数。</summary>
     public int ApplyTo(IEnumerable<ScheduleEvent> events)
     {
@@ -196,13 +287,154 @@ public sealed class ScheduleNoteStore
         {
             foreach (var e in events)
             {
-                e.HasNote = _long.TryGetValue(e.Name, out var text) && !string.IsNullOrWhiteSpace(text);
-                e.HasOnceNote = _once.TryGetValue(OnceKey(e), out var once) && !string.IsNullOrWhiteSpace(once);
+                e.HasNote = _long.TryGetValue(CourseKey(e.Name), out var l) && Live(l);
+                e.HasOnceNote = _once.TryGetValue(OnceKey(e), out var o) && Live(o);
                 if (e.HasNote || e.HasOnceNote) marked++;
             }
         }
         return marked;
     }
+
+    // ---------------- 同步（IScheduleNoteHost） ----------------
+
+    /// <summary>本地全量快照（含墓碑）。键按协议前缀标出长期 / 单次。</summary>
+    public IReadOnlyList<ScheduleNoteItem> Snapshot()
+    {
+        lock (_gate)
+        {
+            var list = new List<ScheduleNoteItem>(_long.Count + _once.Count);
+
+            foreach (var (course, e) in _long)
+            {
+                list.Add(new ScheduleNoteItem
+                {
+                    Id = ScheduleNoteItem.LongId(course),
+                    Body = e.Body,
+                    Deleted = e.Deleted,
+                    UpdatedAt = e.UpdatedAt,
+                    Rev = e.Rev,
+                });
+            }
+
+            foreach (var (key, e) in _once)
+            {
+                list.Add(new ScheduleNoteItem
+                {
+                    Id = ScheduleNoteItem.OncePrefix + key,
+                    Body = e.Body,
+                    Deleted = e.Deleted,
+                    UpdatedAt = e.UpdatedAt,
+                    Rev = e.Rev,
+                });
+            }
+
+            return list;
+        }
+    }
+
+    /// <summary>
+    /// 落服务端版本，返回真正被改写的条数。
+    /// 规则与任务一致：服务端 updated_at 更新才覆盖正文与墓碑；时间相同只对齐 rev。
+    /// 本地有、服务端没有的条目保持原样——它还没推上去，不是被删了。
+    /// </summary>
+    public int ApplyServer(IReadOnlyList<ScheduleNoteItem> items)
+    {
+        if (items.Count == 0) return 0;
+
+        lock (_gate)
+        {
+            var longNext = new Dictionary<string, Entry>(_long, StringComparer.Ordinal);
+            var onceNext = new Dictionary<string, Entry>(_once, StringComparer.Ordinal);
+            var changed = 0;
+
+            foreach (var item in items)
+            {
+                if (string.IsNullOrWhiteSpace(item.Id)) continue;
+
+                var isLong = item.Id.StartsWith(ScheduleNoteItem.LongPrefix, StringComparison.Ordinal);
+                var isOnce = item.Id.StartsWith(ScheduleNoteItem.OncePrefix, StringComparison.Ordinal);
+                if (!isLong && !isOnce) continue;
+
+                var raw = item.Id[(isLong ? ScheduleNoteItem.LongPrefix.Length : ScheduleNoteItem.OncePrefix.Length)..];
+                if (raw.Length == 0) continue;
+
+                // 键按本端口径归一：旧版本手机端或手写客户端可能送来没归一的键，
+                // 原样存下来就会和 GetLong / GetOnce 用的键对不上，读不到自己刚同步下来的内容。
+                var key = isLong ? ScheduleNoteItem.NormalizeCourse(raw) : NormalizeOnceKey(raw);
+                if (key.Length == 0) continue;
+
+                var layer = isLong ? longNext : onceNext;
+                layer.TryGetValue(key, out var mine);
+
+                if (mine is null)
+                {
+                    // 服务端有、本地没有：墓碑就别落，省得留一堆空壳
+                    if (item.Deleted) continue;
+                    layer[key] = new Entry
+                    {
+                        Body = item.Body,
+                        Deleted = false,
+                        UpdatedAt = item.UpdatedAt,
+                        Rev = item.Rev,
+                    };
+                    changed++;
+                    continue;
+                }
+
+                if (item.UpdatedAt > mine.UpdatedAt)
+                {
+                    var blank = item.Deleted || string.IsNullOrWhiteSpace(item.Body);
+                    mine.Body = blank ? string.Empty : item.Body;
+                    mine.Deleted = blank;
+                    mine.UpdatedAt = item.UpdatedAt;
+                    mine.Rev = item.Rev;
+                    changed++;
+                }
+                else if (item.Rev != mine.Rev)
+                {
+                    // 内容一样，只是版本号落后：对齐 rev 即可，不算改动
+                    mine.Rev = item.Rev;
+                }
+            }
+
+            if (changed == 0)
+            {
+                // rev 对齐也要落盘，否则下一轮又会比一次
+                if (!SameAs(longNext, _long) || !SameAs(onceNext, _once)) Write(longNext, onceNext);
+                _long = longNext;
+                _once = onceNext;
+                return 0;
+            }
+
+            if (!Write(longNext, onceNext)) return 0;
+            _long = longNext;
+            _once = onceNext;
+            return changed;
+        }
+    }
+
+    /// <summary>把「日期|节次|课程名」的课程名段归一，其余原样。</summary>
+    private static string NormalizeOnceKey(string raw)
+    {
+        var parts = raw.Split('|');
+        if (parts.Length < 3) return raw.Trim();
+
+        var course = string.Join('|', parts.Skip(2));
+        return OnceKey(parts[0], int.TryParse(parts[1], out var slot) ? slot : 1, course);
+    }
+
+    private static bool SameAs(Dictionary<string, Entry> a, Dictionary<string, Entry> b)
+    {
+        if (a.Count != b.Count) return false;
+        foreach (var (key, e) in a)
+        {
+            if (!b.TryGetValue(key, out var other)) return false;
+            if (e.Body != other.Body || e.Deleted != other.Deleted ||
+                e.UpdatedAt != other.UpdatedAt || e.Rev != other.Rev) return false;
+        }
+        return true;
+    }
+
 }
 
 /// <summary>
@@ -215,7 +447,18 @@ public static class ScheduleNotes
     /// <summary>写入位置固定在用户数据目录，和课表本体一致；读取时兼容 exe 同目录的旧文件。</summary>
     public static string FilePath => DataPaths.Write("schedule_notes.json");
 
-    private static readonly ScheduleNoteStore Store = CreateStore();
+    private static ScheduleNoteStore Store = CreateStore();
+
+    /// <summary>同步客户端要的那份读写口子。</summary>
+    public static IScheduleNoteHost Host => Store;
+
+    /// <summary>
+    /// 把门面指向另一个文件。**只给测试用**：静态门面默认落在真实用户目录，
+    /// 界面测试直接调它就会把内容写进用户自己的 schedule_notes.json。
+    /// 传 null 恢复成真实文件。
+    /// </summary>
+    internal static void UseForTests(string? path) =>
+        Store = path is null ? CreateStore() : new ScheduleNoteStore(path);
 
     private static ScheduleNoteStore CreateStore()
     {

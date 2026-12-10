@@ -11,8 +11,31 @@ namespace DidaLite.Tests;
 /// 详情面板的「看得见」这一层：只读展示文案、编辑态互斥、取消回滚。
 /// 之前这里只测了存储，结果界面上根本看不到备注——所以这几条必须一起测。
 /// </summary>
-public sealed class ScheduleDetailNoteUiTests
+public sealed class ScheduleDetailNoteUiTests : IDisposable
 {
+    private readonly string _dir;
+
+    public ScheduleDetailNoteUiTests()
+    {
+        // 静态门面默认指向真实用户目录，测试必须切到隔离文件，否则会写进用户自己的备注
+        _dir = Path.Combine(Path.GetTempPath(), $"dida-note-ui-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_dir);
+        ScheduleNotes.UseForTests(Path.Combine(_dir, "schedule_notes.json"));
+    }
+
+    public void Dispose()
+    {
+        ScheduleNotes.UseForTests(null);
+        try
+        {
+            if (Directory.Exists(_dir)) Directory.Delete(_dir, recursive: true);
+        }
+        catch
+        {
+            // 清理失败不影响断言结果
+        }
+    }
+
     private static ScheduleEvent Event(string date, int slot, string name) => new()
     {
         Uid = $"uid-{date}-{slot}-{name}",

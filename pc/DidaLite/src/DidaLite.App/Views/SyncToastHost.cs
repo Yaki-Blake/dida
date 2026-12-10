@@ -108,10 +108,21 @@ internal sealed class SyncToastHost
         /// <summary>入场时从下方升起的一小段，独立于堆叠与退出。</summary>
         public required TranslateTransform Rise { get; init; }
 
-        /// <summary>数字滚动的计时器，复用时先停掉上一条。</summary>
-        public DispatcherTimer? CountTimer { get; set; }
+        /// <summary>
+        /// 数字滚动的计时器，按目标文本块各存一个。
+        /// 上传和下载是两个独立的滚动动画，共用一个槽位会让后启动的那个把先启动的停掉——
+        /// 表现就是「下载 5 条」正常、「上传」永远停在 0 条。
+        /// </summary>
+        public Dictionary<TextBlock, DispatcherTimer> CountTimers { get; } = new();
         public DispatcherTimer? Timer { get; set; }
         public bool Leaving { get; set; }
+
+        /// <summary>停掉全部滚动计时器（复用到新结果、卡片退场时都调）。</summary>
+        public void StopCountTimers()
+        {
+            foreach (var timer in CountTimers.Values) timer.Stop();
+            CountTimers.Clear();
+        }
     }
 
     private Card Create()
@@ -271,11 +282,26 @@ internal sealed class SyncToastHost
 
         if (info.Kind == SyncToastKind.Success)
         {
-            card.Message.Visibility = Visibility.Collapsed;
             card.Stats.Visibility = Visibility.Visible;
-            // 数字从 0 滚到目标：与手机端一致，结果有「走上来」的过程而不是硬跳
-            RollTo(card, card.UploadValue, info.Uploaded);
-            RollTo(card, card.DownloadValue, info.Downloaded);
+            // 任务没搬动时不画「0 条 / 0 条」：那个画面和同步失败太像。
+            // 两种情形都收在这里——两端本来就一致（已是最新），
+            // 或只有闹钟 / 便签动了（已同步，变化挂在下面一行小字）。
+            card.Message.Visibility = info.CountsHidden ? Visibility.Visible : Visibility.Collapsed;
+            if (info.CountsHidden)
+            {
+                // 上一条的滚动计时器还在跑的话会继续写数字，把下面的「—」覆盖掉，先停掉
+                card.StopCountTimers();
+                card.Message.Text = info.Message ?? "已是最新";
+                card.UploadValue.Text = "—";
+                card.DownloadValue.Text = "—";
+            }
+            else
+            {
+                // 数字从 0 滚到目标：与手机端一致，结果有「走上来」的过程而不是硬跳
+                RollTo(card, card.UploadValue, info.Uploaded);
+                RollTo(card, card.DownloadValue, info.Downloaded);
+            }
+
             card.Extra.Text = info.Extra ?? string.Empty;
             card.Extra.Visibility = string.IsNullOrEmpty(info.Extra) ? Visibility.Collapsed : Visibility.Visible;
         }
@@ -318,10 +344,12 @@ internal sealed class SyncToastHost
     /// <summary>
     /// 统计数字从 0 滚到目标值。用 16ms 的计时器配 easeOut 曲线，
     /// 约 420ms 走完；目标为 0 时直接落位，免得空滚一次。
+    /// 每个目标文本块各用一个计时器：上传与下载同时滚，谁也不许停掉谁。
     /// </summary>
     private static void RollTo(Card card, TextBlock target, int to)
     {
-        card.CountTimer?.Stop();
+        if (card.CountTimers.Remove(target, out var previous)) previous.Stop();
+
         if (to <= 0)
         {
             target.Text = "0 条";
@@ -343,10 +371,11 @@ internal sealed class SyncToastHost
             {
                 target.Text = $"{to} 条";
                 self.Stop();
-                if (ReferenceEquals(card.CountTimer, self)) card.CountTimer = null;
+                if (card.CountTimers.TryGetValue(target, out var current) && ReferenceEquals(current, self))
+                    card.CountTimers.Remove(target);
             }
         };
-        card.CountTimer = self;
+        card.CountTimers[target] = self;
         self.Start();
     }
 
@@ -378,8 +407,7 @@ internal sealed class SyncToastHost
 
         card.Timer?.Stop();
         card.Timer = null;
-        card.CountTimer?.Stop();
-        card.CountTimer = null;
+        card.StopCountTimers();
         if (ReferenceEquals(_working, card)) _working = null;
 
         _cards.Remove(card);

@@ -36,17 +36,19 @@ internal sealed class Api
     private readonly IUserStore _users;
     private readonly IAlarmStore _alarms;
     private readonly INoteStore _notes;
+    private readonly IScheduleNoteStore _scheduleNotes;
     private readonly LocalStore? _local;
     private readonly Options _options;
     private readonly ConcurrentDictionary<string, List<DateTime>> _failures = new();
 
     public Api(ITaskStore store, IUserStore users, IAlarmStore alarms, INoteStore notes,
-        LocalStore? local, Options options)
+        IScheduleNoteStore scheduleNotes, LocalStore? local, Options options)
     {
         _store = store;
         _users = users;
         _alarms = alarms;
         _notes = notes;
+        _scheduleNotes = scheduleNotes;
         _local = local;
         _options = options;
     }
@@ -182,8 +184,10 @@ internal sealed class Api
         var alarms = await _alarms.GetAlarmsAsync(userId);
         var notes = await _notes.GetAllAsync(userId);
         var noteMaxRev = await _notes.GetMaxRevAsync(userId);
+        var scheduleNotes = await _scheduleNotes.GetAllAsync(userId);
 
-        await ctx.Response.WriteAsJsonAsync(Payload(maxRev, null, null, tasks, alarms, notes, noteMaxRev), Json);
+        await ctx.Response.WriteAsJsonAsync(
+            Payload(maxRev, null, null, tasks, alarms, notes, noteMaxRev, null, scheduleNotes), Json);
     }
 
     /// <summary>POST /sync：推一批变更，同时带回该用户 since 之后的变更，一次往返完成双向同步。</summary>
@@ -211,22 +215,30 @@ internal sealed class Api
             ? await _notes.ApplyAsync(userId, request.Notes)
             : new ApplyResult { MaxRev = 0 };
 
+        // 课表备注：客户端带的是整份快照（含墓碑），逐条按修改时间合并。
+        // 空表不动库——老客户端不带这个字段，不能因此把已有备注清空。
+        if (request.ScheduleNotes.Count > 0)
+            await _scheduleNotes.ApplyAsync(userId, request.ScheduleNotes);
+
         // 全量快照：把该账号完整日历回给客户端，逐条按修改时间合并。
         var tasks = await _store.GetAllAsync(userId);
         var alarms = await _alarms.GetAlarmsAsync(userId);
         var notes = await _notes.GetAllAsync(userId);
         var noteMaxRev = Math.Max(await _notes.GetMaxRevAsync(userId), noteApply.MaxRev);
+        var scheduleNotes = await _scheduleNotes.GetAllAsync(userId);
 
         var accepted = apply.Accepted.Select(a => new { id = a.Id, rev = a.Rev });
         var rejected = apply.Rejected.Select(r => new { id = r.Id, reason = r.Reason, server = r.Server });
 
         await ctx.Response.WriteAsJsonAsync(
-            Payload(apply.MaxRev, accepted, rejected, tasks, alarms, notes, noteMaxRev, noteApply.Accepted), Json);
+            Payload(apply.MaxRev, accepted, rejected, tasks, alarms, notes, noteMaxRev, noteApply.Accepted,
+                scheduleNotes), Json);
     }
 
     private static object Payload(long maxRev, IEnumerable<object>? accepted, IEnumerable<object>? rejected,
         IReadOnlyList<TaskItem> tasks, IReadOnlyList<AlarmItem> alarms,
-        IReadOnlyList<NoteItem> notes, long noteMaxRev, IReadOnlyList<AcceptedChange>? noteAccepted = null) => new
+        IReadOnlyList<NoteItem> notes, long noteMaxRev, IReadOnlyList<AcceptedChange>? noteAccepted,
+        IReadOnlyList<ScheduleNoteItem> scheduleNotes) => new
     {
         server_time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         max_rev = maxRev,
@@ -237,6 +249,7 @@ internal sealed class Api
         notes,
         note_max_rev = noteMaxRev,
         note_accepted = noteAccepted?.Select(a => new { id = a.Id, rev = a.Rev }),
+        schedule_notes = scheduleNotes,
     };
 
     private static bool IsLoopback(IPAddress? address) => address is not null && IPAddress.IsLoopback(address);

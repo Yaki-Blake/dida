@@ -1,6 +1,7 @@
 <UserControl x:Class="DidaLite.App.Views.CourseDetailContent"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:beh="clr-namespace:DidaLite.App.Behaviors">
     <!-- 课程详情的内容本体：课表页右侧卡片和主界面日视图右侧面板共用这一份，
          DataContext 都是 ScheduleViewModel（字段与备注读写都在它那里）。
          关闭按钮走 CloseCommand：课表页关自己的卡片，主界面关右侧面板。 -->
@@ -139,6 +140,7 @@
                         <Grid>
                             <TextBox x:Name="LongNoteBox"
                                      Style="{StaticResource NoteEditor}"
+                                     beh:FormNavigation.Enabled="True"
                                      Text="{Binding NoteText, UpdateSourceTrigger=PropertyChanged}"
                                      MinHeight="96"
                                      MaxHeight="240" />
@@ -228,6 +230,7 @@
                         <Grid>
                             <TextBox x:Name="OnceNoteBox"
                                      Style="{StaticResource NoteEditor}"
+                                     beh:FormNavigation.Enabled="True"
                                      Text="{Binding OnceNoteText, UpdateSourceTrigger=PropertyChanged}"
                                      MinHeight="76"
                                      MaxHeight="200" />

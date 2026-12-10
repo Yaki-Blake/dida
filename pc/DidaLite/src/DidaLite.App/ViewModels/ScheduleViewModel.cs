@@ -96,7 +96,35 @@ public sealed partial class ScheduleViewModel : ObservableObject
         OnPropertyChanged(nameof(EventsCount));
         OnPropertyChanged(nameof(Source));
         if (IsEmpty) IsDetailOpen = false;   // 课表被清空时收起详情，避免停留在已不存在的课程上
+        ReloadNotesFromDisk();
         Rebuild();
+    }
+
+    /// <summary>
+    /// 从磁盘重读备注并贴回事件标记。同步把手机端写的备注拉下来之后要调一次，
+    /// 否则格子上的备注点与详情面板里的正文都还是旧的。
+    /// 正在编辑的那一侧不动——不能把用户敲到一半的字冲掉。
+    /// </summary>
+    private void ReloadNotesFromDisk()
+    {
+        ScheduleNotes.ApplyTo(_store.Events);
+        if (!IsDetailOpen) return;
+
+        if (!IsEditingLongNote)
+        {
+            _savedNote = ScheduleNotes.GetLong(_detailCourseName);
+            NoteText = _savedNote;
+            HasNote = !string.IsNullOrWhiteSpace(_savedNote);
+            HasLongNoteForCourse = HasNote;
+            RefreshLongNoteDisplay();
+        }
+
+        if (!IsEditingOnceNote && !string.IsNullOrWhiteSpace(_onceKey))
+        {
+            _savedOnceNote = ScheduleNotes.GetOnce(_onceKey);
+            OnceNoteText = _savedOnceNote;
+            RefreshOnceNoteDisplay();
+        }
     }
 
     private void OnStoreDataChanged()

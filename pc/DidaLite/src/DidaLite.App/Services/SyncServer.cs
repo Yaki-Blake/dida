@@ -29,17 +29,19 @@ public sealed class SyncServer : IDisposable
     private readonly ITaskStore _store;
     private readonly IUserStore _users;
     private readonly LocalStore _local;
+    private readonly IScheduleNoteStore _scheduleNotes;
 
     private WebApplication? _app;
 
     /// <summary>手机端可用的完整地址，如 http://192.168.1.5:5080/sync；取不到网络时为 null。</summary>
     public string? LanUrl { get; private set; }
 
-    private SyncServer(ITaskStore store, IUserStore users, LocalStore local)
+    private SyncServer(ITaskStore store, IUserStore users, LocalStore local, IScheduleNoteStore scheduleNotes)
     {
         _store = store;
         _users = users;
         _local = local;
+        _scheduleNotes = scheduleNotes;
     }
 
     /// <summary>权威库在 MySQL 上（true）还是本机 SQLite（false），界面据此换文案。</summary>
@@ -59,8 +61,9 @@ public sealed class SyncServer : IDisposable
         // 桌面端内嵌服务固定用本机 SQLite；多用户服务器版由 DidaLite.Sync 提供。
         ITaskStore store = new LocalTaskStore(local.DbPath);
         IUserStore users = new LocalUserStore(local.DbPath);
+        IScheduleNoteStore scheduleNotes = new LocalScheduleNoteStore(local.DbPath);
 
-        var server = new SyncServer(store, users, local);
+        var server = new SyncServer(store, users, local, scheduleNotes);
         return server.Run(serveTasks) ? server : null;
     }
 
@@ -154,7 +157,10 @@ public sealed class SyncServer : IDisposable
         var tasks = await _store.GetAllAsync(0);
         var maxRev = await _store.GetMaxRevAsync(0);
 
-        await ctx.Response.WriteAsJsonAsync(Payload(maxRev, null, null, tasks, Alarms()), Json);
+        var scheduleNotes = await _scheduleNotes.GetAllAsync(0);
+
+        await ctx.Response.WriteAsJsonAsync(
+            Payload(maxRev, null, null, tasks, Alarms(), scheduleNotes), Json);
     }
 
     /// <summary>POST /sync：推一批变更，同时带回 since 之后的变更，一次往返完成双向同步。</summary>
@@ -170,13 +176,21 @@ public sealed class SyncServer : IDisposable
         // 桌面内嵌服务是单用户本地模式，固定用 user_id=0 槽位
         var apply = await _store.ApplyAsync(0, request.Changes);
         ApplyAlarmChanges(request.AlarmChanges);
+
+        // 课表备注：客户端带的是整份快照（含墓碑），逐条按修改时间合并。
+        // 空表不动库——老客户端不带这个字段，不能因此把已有备注清空。
+        if (request.ScheduleNotes.Count > 0)
+            await _scheduleNotes.ApplyAsync(0, request.ScheduleNotes);
+
         // 全量快照：把完整日历回给客户端，逐条按修改时间合并。
         var tasks = await _store.GetAllAsync(0);
+        var scheduleNotes = await _scheduleNotes.GetAllAsync(0);
 
         var accepted = apply.Accepted.Select(a => new { id = a.Id, rev = a.Rev });
         var rejected = apply.Rejected.Select(r => new { id = r.Id, reason = r.Reason, server = r.Server });
 
-        await ctx.Response.WriteAsJsonAsync(Payload(apply.MaxRev, accepted, rejected, tasks, Alarms()), Json);
+        await ctx.Response.WriteAsJsonAsync(
+            Payload(apply.MaxRev, accepted, rejected, tasks, Alarms(), scheduleNotes), Json);
     }
 
     /// <summary>
@@ -211,7 +225,8 @@ public sealed class SyncServer : IDisposable
         _local.GetAlarms().Where(a => !a.Deleted).ToList();
 
     private static object Payload(long maxRev, IEnumerable<object>? accepted, IEnumerable<object>? rejected,
-        IReadOnlyList<TaskItem> tasks, IReadOnlyList<AlarmItem> alarms) => new
+        IReadOnlyList<TaskItem> tasks, IReadOnlyList<AlarmItem> alarms,
+        IReadOnlyList<ScheduleNoteItem> scheduleNotes) => new
     {
         server_time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         max_rev = maxRev,
@@ -219,6 +234,7 @@ public sealed class SyncServer : IDisposable
         rejected,
         tasks,
         alarms,
+        schedule_notes = scheduleNotes,
     };
 
     /// <summary>设置里改了服务器地址：立即用它作为手机端展示地址，不必重启。</summary>

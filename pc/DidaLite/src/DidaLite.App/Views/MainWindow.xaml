@@ -737,10 +737,12 @@
                         <TextBlock Text="主题" Style="{StaticResource HintText}" Margin="0,8,0,4" />
                         <TextBox x:Name="TitleBox"
                                  Style="{StaticResource InputTextBox}"
+                                 beh:FormNavigation.Enabled="True"
                                  Text="{Binding EditTitle, UpdateSourceTrigger=PropertyChanged}" />
 
                         <TextBlock Text="地点" Style="{StaticResource HintText}" Margin="0,12,0,4" />
                         <TextBox Style="{StaticResource InputTextBox}"
+                                 beh:FormNavigation.Enabled="True"
                                  Text="{Binding EditLocation, UpdateSourceTrigger=PropertyChanged}" />
 
                         <CheckBox Content="全天事件" Style="{StaticResource FieldCheckBox}"
@@ -755,10 +757,12 @@
                                 <ColumnDefinition Width="88" />
                             </Grid.ColumnDefinitions>
                             <TextBox Grid.Column="0" Style="{StaticResource InputTextBox}"
+                                     beh:FormNavigation.Enabled="True"
                                      Text="{Binding EditStartDate, UpdateSourceTrigger=PropertyChanged}" />
                             <TextBox Grid.Column="2" Style="{StaticResource InputTextBox}"
                                      IsEnabled="{Binding IsTimed}"
                                      LostFocus="TimeBox_LostFocus"
+                                     beh:FormNavigation.Enabled="True"
                                      Text="{Binding EditStartTime, UpdateSourceTrigger=PropertyChanged}" />
                         </Grid>
 
@@ -770,10 +774,12 @@
                                 <ColumnDefinition Width="88" />
                             </Grid.ColumnDefinitions>
                             <TextBox Grid.Column="0" Style="{StaticResource InputTextBox}"
+                                     beh:FormNavigation.Enabled="True"
                                      Text="{Binding EditDueDate, UpdateSourceTrigger=PropertyChanged}" />
                             <TextBox Grid.Column="2" Style="{StaticResource InputTextBox}"
                                      IsEnabled="{Binding IsTimed}"
                                      LostFocus="TimeBox_LostFocus"
+                                     beh:FormNavigation.Enabled="True"
                                      Text="{Binding EditDueTime, UpdateSourceTrigger=PropertyChanged}" />
                         </Grid>
 
@@ -784,6 +790,7 @@
 
                         <TextBlock Text="正文" Style="{StaticResource HintText}" Margin="0,12,0,4" />
                         <TextBox Style="{StaticResource InputTextBox}"
+                                 beh:FormNavigation.Enabled="True"
                                  Height="120"
                                  VerticalContentAlignment="Top"
                                  AcceptsReturn="True"

@@ -265,9 +265,10 @@ public sealed partial class MainViewModel : ObservableObject
     // ---------------- 日视图时间轴 ----------------
 
     /// <summary>时间轴一小时的像素高度。日程块、课程带、全天事件竖带都按这个刻度换算，改一处即可。
-    /// 80 = 一节课（90 分钟）约 120px，课名 / 时间 / 教室 / 教师四行宽松放下，不再互相盖住；
+    /// 56 = 一节课（90 分钟）约 84px，课名 / 时间 / 教室 / 教师四行仍放得下，
+    /// 6:00–23:00 整条约 952px，不再一个小格就把窗口撑满；
     /// 总高超出窗口时外层 TimelineScroll 自动给出滚动条，可手动上下滑动。</summary>
-    public double TimelineHourHeight => 80;
+    public double TimelineHourHeight => 56;
 
     /// <summary>时间轴默认从 6 点画到 23 点，有更早 / 更晚的日程再向外扩。</summary>
     [ObservableProperty] private int _timelineStartHour = 6;
@@ -971,18 +972,43 @@ public sealed partial class MainViewModel : ObservableObject
             // 便签两端都能改，拉回来直接重读列表；正在编辑的那条会被 FlushNote 先落盘再重载
             if (stats.NotesChanged > 0) LoadNotes();
 
-            var alarmNote = stats.AlarmsUpdated > 0 ? $" · 闹钟 {stats.AlarmsUpdated} 项变化" : string.Empty;
-            var noteNote = stats.NotesChanged > 0 ? $" · 便签 {stats.NotesChanged} 条更新" : string.Empty;
+            // 课表备注也两端都能改：重新贴一遍「已备注」标记并重建网格
+            if (stats.ScheduleNotesChanged > 0) Schedule.Refresh();
+
+            var alarmNote = stats.AlarmsUpdated > 0 ? $"闹钟 {stats.AlarmsUpdated} 项变化" : string.Empty;
+            var noteNote = stats.NotesChanged > 0 ? $"便签 {stats.NotesChanged} 条更新" : string.Empty;
+            var scheduleNote = stats.ScheduleNotesChanged > 0 ? $"课表备注 {stats.ScheduleNotesChanged} 条更新" : string.Empty;
+
+            // 一条都没搬动：这是全量快照同步的常态，说「已是最新」而不是「上传 0 / 拉取 0」。
+            // 后者看起来像同步坏了，用户会一直点同步、以为数据没上去。
+            var tasksMoved = stats.Accepted > 0 || stats.Pulled > 0 || stats.Rejected > 0;
+            // 任务没动、但闹钟或便签动了：也不能画「上传 0 条 / 下载 0 条」，
+            // 那与用户报障时看到的画面一字不差。两栏留空，变化写进下面那行小字。
+            var nothingMoved = !tasksMoved && stats.AlarmsUpdated == 0 && stats.NotesChanged == 0
+                               && stats.ScheduleNotesChanged == 0;
+            var channelsOnly = !tasksMoved && !nothingMoved;
+
+            var changes = string.Join(" · ", new[] { alarmNote, noteNote, scheduleNote }.Where(s => s.Length > 0));
+
             SyncText = stats.AccountSwitched
                 ? $"已切换账号：本地旧数据已清空，导入新账号 {stats.Pulled} 条 · {DateTime.Now:HH:mm}"
-                : stats.Pulled == 0 && stats.Rejected == 0
-                    ? $"已同步 · 上传 {stats.Accepted} 条{alarmNote}{noteNote} · {DateTime.Now:HH:mm}"
-                    : $"已同步 · 上传 {stats.Accepted} / 拉取 {stats.Pulled} 条{alarmNote}{noteNote} · {DateTime.Now:HH:mm}";
+                : nothingMoved
+                    ? $"已是最新，两端一致 · {DateTime.Now:HH:mm}"
+                    : channelsOnly
+                        ? $"已同步 · {changes} · {DateTime.Now:HH:mm}"
+                        : stats.Pulled == 0 && stats.Rejected == 0
+                            ? $"已同步 · 上传 {stats.Accepted} 条{(changes.Length > 0 ? " · " + changes : string.Empty)} · {DateTime.Now:HH:mm}"
+                            : $"已同步 · 上传 {stats.Accepted} / 拉取 {stats.Pulled} 条{(changes.Length > 0 ? " · " + changes : string.Empty)} · {DateTime.Now:HH:mm}";
 
             // 浮层只报两件事：上传了几条、下载了几条；闹钟 / 便签的变化挂在下面一行小字
-            var toastExtra = (alarmNote + noteNote).TrimStart(' ', '·').Trim();
-            Toast(SyncToastInfo.Success(
-                stats.Accepted, stats.Pulled, toastExtra.Length == 0 ? null : toastExtra));
+            var extraText = changes.Length == 0 ? null : changes;
+            Toast(stats.AccountSwitched
+                ? SyncToastInfo.Success(stats.Accepted, stats.Pulled, extraText)
+                : nothingMoved
+                    ? SyncToastInfo.UpToDate(extraText)
+                    : channelsOnly
+                        ? SyncToastInfo.ChannelsOnly(extraText)
+                        : SyncToastInfo.Success(stats.Accepted, stats.Pulled, extraText));
 
             Load();
         }

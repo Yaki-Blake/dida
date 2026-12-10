@@ -21,6 +21,8 @@ class SyncPayload(
     val noteMaxRev: Long = 0,
     /** 本轮被服务端接受的便签（含被高版本压过后重新编号的）。 */
     val noteAccepted: List<Pair<String, Long>> = emptyList(),
+    /** 课表备注全量快照（含墓碑）：长期 + 单次，键的语义由两端约定。 */
+    val scheduleNotes: List<ScheduleNote> = emptyList(),
 )
 
 /**
@@ -66,6 +68,7 @@ object Api {
         alarmOps: List<AlarmOp> = emptyList(),
         notes: List<Note> = emptyList(),
         noteSince: Long = 0,
+        scheduleNotes: List<ScheduleNote> = emptyList(),
     ): SyncPayload {
         val array = JSONArray()
         changes.forEach { array.put(it.toJson()) }
@@ -82,6 +85,12 @@ object Api {
             body.put("notes", items)
         }
         body.put("note_since", noteSince)
+        // 课表备注：整份快照上传（含墓碑），服务器逐条按修改时间合并后回一份全量
+        if (scheduleNotes.isNotEmpty()) {
+            val items = JSONArray()
+            scheduleNotes.forEach { items.put(it.toJson()) }
+            body.put("schedule_notes", items)
+        }
         return parse(request("$base/sync", "POST", body, token))
     }
 
@@ -187,6 +196,11 @@ object Api {
             }
         }
 
+        val scheduleNotes = mutableListOf<ScheduleNote>()
+        o.optJSONArray("schedule_notes")?.let { array ->
+            for (i in 0 until array.length()) scheduleNotes.add(ScheduleNote.fromJson(array.getJSONObject(i)))
+        }
+
         return SyncPayload(
             maxRev = o.optLong("max_rev"),
             accepted = accepted,
@@ -196,6 +210,7 @@ object Api {
             notes = notes,
             noteMaxRev = o.optLong("note_max_rev"),
             noteAccepted = noteAccepted,
+            scheduleNotes = scheduleNotes,
         )
     }
 

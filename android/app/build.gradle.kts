@@ -11,8 +11,8 @@ android {
         applicationId = "com.didalite.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.2.3"
+        versionCode = 17
+        versionName = "0.2.6"
     }
 
     buildTypes {

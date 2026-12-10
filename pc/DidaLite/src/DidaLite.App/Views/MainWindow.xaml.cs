@@ -27,6 +27,9 @@ public partial class MainWindow : Window
     private SyncClient? _client;
     private SettingsWindow? _settings;
 
+    /// <summary>用户自定义的应用内快捷键（默认全空）。</summary>
+    private readonly AppShortcuts _shortcuts;
+
     /// <summary>当前真正生效的快捷键文本，取消录制时用它恢复显示。</summary>
     private string _hotkeyText = HotkeyService.Default;
 
@@ -116,6 +119,7 @@ public partial class MainWindow : Window
 
         _store = new LocalStore();
         _store.Initialize();
+        _shortcuts = new AppShortcuts(_store);
 
         ThemeService.Apply(string.Equals(_store.GetMeta("theme"), "dark", StringComparison.OrdinalIgnoreCase));
 
@@ -124,6 +128,8 @@ public partial class MainWindow : Window
 
         _alarms = new AlarmService(_store);
         _client = SyncClient.Create(_store);
+        // 课表备注存在 App 层的 schedule_notes.json 里，数据层的同步客户端只认这个口子
+        _client.ScheduleNoteHost = ScheduleNotes.Host;
         _vm = new MainViewModel(_store, _alarms, _client);
         DataContext = _vm;
 
@@ -558,7 +564,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        _settings = new SettingsWindow(_vm, TryApplyHotkey, SetHotkeyEnabled) { Owner = this };
+        _settings = new SettingsWindow(_vm, TryApplyHotkey, SetHotkeyEnabled, _shortcuts) { Owner = this };
         _settings.Closed += (_, _) => _settings = null;
         _settings.ShowDialog();
     }
@@ -1020,7 +1026,26 @@ public partial class MainWindow : Window
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // 用户自定义的跳转快捷键优先：都是带修饰键的组合，打字不会误触。
+        // 必须在"焦点在文本框就 return"之前判断，否则关掉设置窗口后焦点还在输入框，
+        // 按了快捷键也没反应。
+        var mods = Keyboard.Modifiers;
+        if (mods != ModifierKeys.None)
+        {
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            var action = _shortcuts.Match(mods, key);
+            if (action is not null && RunShortcut(action.Value))
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
+        // 正在编辑时不抢键：Tab/Enter 的行为交给输入框自己（见 FormNavigation）
         if (Keyboard.FocusedElement is TextBoxBase or ComboBox or PasswordBox) return;
+
+        // 课表页翻周：左右方向键，跟鼠标在哪无关
+        if (HandleScheduleWeekKeys(e)) return;
 
         // 删除确认条开着时只认 Enter / Esc，避免误触别的快捷键
         if (ConfirmBar.Visibility == Visibility.Visible)
@@ -1050,6 +1075,54 @@ public partial class MainWindow : Window
         {
             HandleSidebarKeys(e);
         }
+    }
+
+    /// <summary>执行一条自定义快捷键。返回是否真的处理了。</summary>
+    private bool RunShortcut(ShortcutAction action)
+    {
+        switch (action)
+        {
+            case ShortcutAction.Focus:
+                SwitchToMode(ViewMode.Focus, FocusSegmentButton);
+                return true;
+            case ShortcutAction.Notes:
+                SwitchToMode(ViewMode.Notes, NotesSegmentButton);
+                return true;
+            case ShortcutAction.Settings:
+                ShowSettings();
+                return true;
+            case ShortcutAction.Sync:
+                _vm.SyncCommand.Execute(null);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>复用分段按钮的切换动画跳到指定视图；已经在那个视图就什么都不做。</summary>
+    private void SwitchToMode(ViewMode target, Button button)
+    {
+        if (_vm.Mode == target || _segmentAnimating) return;
+        Segment_Click(button, new RoutedEventArgs());
+    }
+
+    /// <summary>课表页：← 上一周，→ 下一周。其它视图交给原有导航逻辑。</summary>
+    private bool HandleScheduleWeekKeys(KeyEventArgs e)
+    {
+        if (_vm.Mode != ViewMode.Schedule) return false;
+        if (e.Key == Key.Left)
+        {
+            e.Handled = true;
+            _vm.Schedule.PreviousWeekCommand.Execute(null);
+            return true;
+        }
+        if (e.Key == Key.Right)
+        {
+            e.Handled = true;
+            _vm.Schedule.NextWeekCommand.Execute(null);
+            return true;
+        }
+        return false;
     }
 
     /// <summary>左面板：A/← 前一天，D/→ 后一天，W/↑ 前一周，S/↓ 后一周。</summary>
