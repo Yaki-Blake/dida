@@ -381,11 +381,51 @@ public partial class ScheduleView : UserControl
             (DataContext as ScheduleViewModel)?.OpenCourseCommand.Execute(course);
     }
 
-    /// <summary>Esc 收起详情面板；关闭时未点保存的备注也会自动落盘。</summary>
+    /// <summary>
+    /// 课表页的键盘约定：
+    /// <list type="bullet">
+    ///   <item>Esc：收起详情（未点保存的备注自动落盘）；</item>
+    ///   <item>Enter：详情开着但还没在写备注时，进第一个备注的编辑框；</item>
+    ///   <item>方向键 / WASD：详情开着时在课程之间挪——上下是上一节 / 下一节，左右是紧挨着的那天；</item>
+    ///   <item>详情没开：左右方向键翻整周；</item>
+    ///   <item>正在写备注：这些键全部让给输入框——方向键移光标、WASD 打字、Tab 去下一个备注。</item>
+    /// </list>
+    /// </summary>
     private void Root_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Escape || (DataContext as ScheduleViewModel)?.IsDetailOpen != true) return;
-        (DataContext as ScheduleViewModel)?.CloseDetailCommand.Execute(null);
-        e.Handled = true;
+        if (DataContext is not ScheduleViewModel vm) return;
+
+        var decision = ScheduleKeyboard.Decide(
+            key: e.Key,
+            scheduleMode: true,
+            detailOpen: vm.IsDetailOpen,
+            editingNote: vm.IsEditingLongNote || vm.IsEditingOnceNote,
+            focusInTextBox: Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase);
+
+        switch (decision.Action)
+        {
+            case ScheduleKeyAction.CloseDetail:
+                vm.CloseDetailCommand.Execute(null);
+                e.Handled = true;
+                break;
+
+            case ScheduleKeyAction.EditFirstNote:
+                // 进第一个（长期）备注；编辑框显示出来后自己会拿到焦点
+                vm.EditLongNoteCommand.Execute(null);
+                e.Handled = true;
+                break;
+
+            case ScheduleKeyAction.MoveCourse:
+                vm.MoveSelection(decision.Direction);
+                e.Handled = true;
+                break;
+
+            case ScheduleKeyAction.SwitchWeek:
+                // 翻周交给主窗口统一处理（它才有下一周 / 上一周的命令）
+                break;
+
+            default:
+                break;
+        }
     }
 }

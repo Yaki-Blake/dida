@@ -10,14 +10,25 @@ namespace DidaLite.App.Services;
 /// <summary>全局快捷键：窗口收进托盘、不在前台时也能把主界面叫出来。</summary>
 public sealed class HotkeyService : IDisposable
 {
-    /// <summary>默认快捷键。</summary>
-    public const string Default = "Alt+D";
+    /// <summary>出厂状态：一个键都不设，等用户自己录；写进 meta 用这个标记。</summary>
+    public const string Unset = "none";
+
+    /// <summary>没设过键时界面显示的文字。</summary>
+    public const string UnsetText = "未设置";
+
+    /// <summary>默认快捷键：空 = 未设置。</summary>
+    public const string Default = Unset;
 
     /// <summary>设置里关掉快捷键后，写进 meta 的标记。</summary>
     public const string OffMarker = "off";
 
     /// <summary>关掉之后界面上显示的文字。</summary>
     public const string Disabled = "已关闭";
+
+    /// <summary>meta 里存的是不是「未设置」（空、缺失或 none 都算）。</summary>
+    public static bool IsUnset(string? saved) =>
+        string.IsNullOrWhiteSpace(saved)
+        || string.Equals(saved.Trim(), Unset, StringComparison.OrdinalIgnoreCase);
 
     private const int WmHotkey = 0x0312;
     private const int HotkeyId = 0x4444;
@@ -64,6 +75,9 @@ public sealed class HotkeyService : IDisposable
     /// <summary>换成新的组合：先撤掉旧的，注册失败再把旧的恢复回去。</summary>
     public bool Apply(ModifierKeys modifiers, Key key)
     {
+        // 全局键不带修饰键时只放 F1–F24：字母 / 数字单键一旦全局注册，整个系统都打不出那个键了
+        if (modifiers == ModifierKeys.None && key is not (>= Key.F1 and <= Key.F24)) return false;
+
         var (oldModifiers, oldKey) = (_modifiers, _key);
 
         Unregister();
@@ -173,58 +187,12 @@ public sealed class HotkeyService : IDisposable
         return value;
     }
 
-    /// <summary>把组合键写成 "Alt+D" 这样的可读文本。</summary>
-    public static string Format(ModifierKeys modifiers, Key key)
-    {
-        var parts = new List<string>(4);
-        if (modifiers.HasFlag(ModifierKeys.Control)) parts.Add("Ctrl");
-        if (modifiers.HasFlag(ModifierKeys.Alt)) parts.Add("Alt");
-        if (modifiers.HasFlag(ModifierKeys.Shift)) parts.Add("Shift");
-        if (modifiers.HasFlag(ModifierKeys.Windows)) parts.Add("Win");
-        parts.Add(KeyName(key));
-        return string.Join("+", parts);
-    }
+    /// <summary>把组合键写成 "Alt+D" 这样的可读文本；符号键显示符号本身。</summary>
+    public static string Format(ModifierKeys modifiers, Key key) => KeyText.Format(modifiers, key);
 
-    /// <summary>解析 "Alt+D" 这类文本，解析不了返回 false。</summary>
-    public static bool TryParse(string? text, out ModifierKeys modifiers, out Key key)
-    {
-        modifiers = ModifierKeys.None;
-        key = Key.None;
-
-        if (string.IsNullOrWhiteSpace(text)) return false;
-
-        var parts = text.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length < 2) return false;
-
-        for (var i = 0; i < parts.Length - 1; i++)
-        {
-            switch (parts[i].ToLowerInvariant())
-            {
-                case "ctrl": modifiers |= ModifierKeys.Control; break;
-                case "alt": modifiers |= ModifierKeys.Alt; break;
-                case "shift": modifiers |= ModifierKeys.Shift; break;
-                case "win": modifiers |= ModifierKeys.Windows; break;
-                default: return false;
-            }
-        }
-
-        var name = parts[^1];
-        if (name.Length == 1 && char.IsDigit(name[0]))
-        {
-            key = (Key)((int)Key.D0 + (name[0] - '0'));
-            return true;
-        }
-
-        return Enum.TryParse(name, true, out key) && key != Key.None;
-    }
-
-    private static string KeyName(Key key)
-    {
-        if (key is >= Key.D0 and <= Key.D9)
-            return ((int)key - (int)Key.D0).ToString();
-
-        return key.ToString();
-    }
+    /// <summary>解析 "Alt+D" / "F5" / "Ctrl+," 这类文本，解析不了返回 false。</summary>
+    public static bool TryParse(string? text, out ModifierKeys modifiers, out Key key) =>
+        KeyText.TryParseCombo(text, out modifiers, out key);
 
     public void Dispose()
     {

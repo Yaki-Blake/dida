@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:conv="clr-namespace:DidaLite.App.Converters"
              xmlns:views="clr-namespace:DidaLite.App.Views"
+             xmlns:beh="clr-namespace:DidaLite.App.Behaviors"
              PreviewKeyDown="Root_PreviewKeyDown">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
@@ -15,64 +16,89 @@
 
         <!-- 一格里的课程卡片：铺满整格、四角圆润、底色按课程取色。
              格子本身有 2px 内边距（见 SlotCell），卡片贴着内边距撑满，
-             相邻课程块之间自然留出一条缝，不会糊成一片。 -->
+             相邻课程块之间自然留出一条缝，不会糊成一片。
+             当前选中的那门课（右侧详情开着的那门）整圈换成强调色描边 + 一层投影，
+             键盘换课时哪一门被选一眼就看得见（不再挂「已选中」文字角标）。 -->
         <DataTemplate x:Key="CourseCard">
-            <Border Background="{Binding Name, Converter={StaticResource CourseFill}}"
-                    BorderBrush="{Binding Name, Converter={StaticResource CourseStroke}}"
-                    BorderThickness="3,0,0,0"
+            <!-- 外层只负责「选中时整块弹一下」：框和卡片都在里面，动效时两者一起缩放，
+                 框不会跟卡片错位。外扩 3px 是给强调色那圈描边留的位置。 -->
+            <Border x:Name="CourseBlock"
+                    Background="Transparent"
                     CornerRadius="{StaticResource RadiusM}"
-                    Padding="6,4" Margin="0"
-                    VerticalAlignment="Stretch"
-                    Cursor="Hand"
-                    ClipToBounds="True"
-                    MouseLeftButtonUp="CourseCard_Click"
+                    Margin="-3"
+                    beh:CoursePulse.IsSelected="{Binding IsSelected}"
                     ToolTip="{Binding WeeksExpr}">
-                <StackPanel VerticalAlignment="Center">
-                    <DockPanel>
-                        <!-- 两种备注两个标记：实心点 = 这门课的长期备注（每次课都有），
-                             空心圈 = 只属于这一次课的单次备注。悬停有说明。
-                             颜色跟着这门课走，不再统一用主题绿。 -->
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
-                                    VerticalAlignment="Center" Margin="6,0,2,0">
-                            <Ellipse Width="6" Height="6"
-                                     Fill="{Binding Name, Converter={StaticResource CourseStroke}}"
-                                     Margin="0,0,3,0"
-                                     ToolTip="有长期备注（本课所有课次）"
-                                     Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
-                            <Ellipse Width="6" Height="6"
-                                     Stroke="{Binding Name, Converter={StaticResource CourseStroke}}"
-                                     StrokeThickness="1.5"
-                                     ToolTip="有单次备注（仅这一次课）"
-                                     Visibility="{Binding HasOnceNote, Converter={StaticResource BoolToVis}}" />
+                <Grid>
+                    <!-- 选中框：整圈强调色描边 + 一层投影。卡片本身不改色，
+                         所以框不会被课程底色吃掉，深浅主题都读得出。 -->
+                    <Border x:Name="SelectionRing"
+                            CornerRadius="{StaticResource RadiusM}"
+                            Background="Transparent"
+                            BorderBrush="{DynamicResource accent}"
+                            BorderThickness="3"
+                            Visibility="{Binding IsSelected, Converter={StaticResource BoolToVis}}">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="2" Direction="270" Opacity="0.32" />
+                        </Border.Effect>
+                    </Border>
+
+                    <Border Background="{Binding Name, Converter={StaticResource CourseFill}}"
+                            BorderBrush="{Binding Name, Converter={StaticResource CourseStroke}}"
+                            BorderThickness="3,0,0,0"
+                            CornerRadius="{StaticResource RadiusM}"
+                            Padding="6,4" Margin="3"
+                            VerticalAlignment="Stretch"
+                            Cursor="Hand"
+                            ClipToBounds="True"
+                            MouseLeftButtonUp="CourseCard_Click">
+                        <StackPanel VerticalAlignment="Center">
+                            <DockPanel>
+                                <!-- 两种备注两个标记：实心点 = 这门课的长期备注（每次课都有），
+                                     空心圈 = 只属于这一次课的单次备注。悬停有说明。
+                                     颜色跟着这门课走，不再统一用主题绿。 -->
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
+                                            VerticalAlignment="Center" Margin="6,0,2,0">
+                                    <Ellipse Width="6" Height="6"
+                                             Fill="{Binding Name, Converter={StaticResource CourseStroke}}"
+                                             Margin="0,0,3,0"
+                                             ToolTip="有长期备注（本课所有课次）"
+                                             Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
+                                    <Ellipse Width="6" Height="6"
+                                             Stroke="{Binding Name, Converter={StaticResource CourseStroke}}"
+                                             StrokeThickness="1.5"
+                                             ToolTip="有单次备注（仅这一次课）"
+                                             Visibility="{Binding HasOnceNote, Converter={StaticResource BoolToVis}}" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding Name}"
+                                           FontFamily="{StaticResource AppFont}"
+                                           FontSize="{StaticResource FontSize12}"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource text-primary}"
+                                           ToolTip="{Binding Name}" />
+                            </DockPanel>
+                            <!-- 教室只显示「教学楼名 + 房号」：教务系统给的原文带楼栋代码
+                                 （笃行楼(SJ2)419）或实验室说明（拓新楼205（计算机基础实验室）），
+                                 窄列下这些会把房号挤掉。RoomShort 去掉括号内容，
+                                 原文仍留在 ToolTip 里，悬停能看全。 -->
+                            <TextBlock Text="{Binding RoomShort}"
+                                       FontSize="{StaticResource FontSize11}"
+                                       TextTrimming="CharacterEllipsis"
+                                       Margin="0,2,0,0"
+                                       Foreground="{DynamicResource text-secondary}"
+                                       ToolTip="{Binding Room}" />
+                            <!-- 教师单独一行：原来跟在时间后 "08:30–10:00 · 老师名"，
+                                 窄列下 CharacterEllipsis 会把末尾的教师名整段截掉。
+                                 时间段左侧节次列已有，卡片上不再重复，换成教师独占一行。 -->
+                            <TextBlock Text="{Binding Teacher}"
+                                       FontSize="{StaticResource FontSize11}"
+                                       TextTrimming="CharacterEllipsis"
+                                       Margin="0,2,0,0"
+                                       Foreground="{DynamicResource text-tertiary}"
+                                       ToolTip="{Binding Teacher}" />
                         </StackPanel>
-                        <TextBlock Text="{Binding Name}"
-                                   FontFamily="{StaticResource AppFont}"
-                                   FontSize="{StaticResource FontSize12}"
-                                   FontWeight="SemiBold"
-                                   TextTrimming="CharacterEllipsis"
-                                   Foreground="{DynamicResource text-primary}"
-                                   ToolTip="{Binding Name}" />
-                    </DockPanel>
-                    <!-- 教室只显示「教学楼名 + 房号」：教务系统给的原文带楼栋代码
-                         （笃行楼(SJ2)419）或实验室说明（拓新楼205（计算机基础实验室）），
-                         窄列下这些会把房号挤掉。RoomShort 去掉括号内容，
-                         原文仍留在 ToolTip 里，悬停能看全。 -->
-                    <TextBlock Text="{Binding RoomShort}"
-                               FontSize="{StaticResource FontSize11}"
-                               TextTrimming="CharacterEllipsis"
-                               Margin="0,2,0,0"
-                               Foreground="{DynamicResource text-secondary}"
-                               ToolTip="{Binding Room}" />
-                    <!-- 教师单独一行：原来跟在时间后 "08:30–10:00 · 老师名"，
-                         窄列下 CharacterEllipsis 会把末尾的教师名整段截掉。
-                         时间段左侧节次列已有，卡片上不再重复，换成教师独占一行。 -->
-                    <TextBlock Text="{Binding Teacher}"
-                               FontSize="{StaticResource FontSize11}"
-                               TextTrimming="CharacterEllipsis"
-                               Margin="0,2,0,0"
-                               Foreground="{DynamicResource text-tertiary}"
-                               ToolTip="{Binding Teacher}" />
-                </StackPanel>
+                    </Border>
+                </Grid>
             </Border>
         </DataTemplate>
 
@@ -295,7 +321,7 @@
                     Visibility="{Binding IsDetailOpen, Converter={StaticResource BoolToVis}}"
                     IsVisibleChanged="CourseDetailCard_IsVisibleChanged"
                     SizeChanged="CourseDetailCard_SizeChanged">
-                <views:CourseDetailContent CloseCommand="{Binding CloseDetailCommand}" />
+                <views:CourseDetailContent x:Name="DetailContent" CloseCommand="{Binding CloseDetailCommand}" />
             </Border>
 
             <!-- 拖动条叠在卡片左边缘（负 margin 居中），不额外占课表宽度；

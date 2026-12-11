@@ -30,11 +30,11 @@ public partial class MainWindow : Window
     /// <summary>用户自定义的应用内快捷键（默认全空）。</summary>
     private readonly AppShortcuts _shortcuts;
 
-    /// <summary>当前真正生效的快捷键文本，取消录制时用它恢复显示。</summary>
-    private string _hotkeyText = HotkeyService.Default;
+    /// <summary>当前真正生效的快捷键文本，取消录制时用它恢复显示。出厂是「未设置」。</summary>
+    private string _hotkeyText = HotkeyService.UnsetText;
 
-    /// <summary>关掉之前用的组合，设置里点「开启」时原样恢复。</summary>
-    private string _hotkeyBeforeOff = HotkeyService.Default;
+    /// <summary>关掉之前用的组合，设置里点「开启」时原样恢复；未设置时是空串。</summary>
+    private string _hotkeyBeforeOff = string.Empty;
 
     /// <summary>按快捷键时窗口是否本来就在最前面（决定松手要不要收起）。</summary>
     private bool _hotkeyWindowWasActive;
@@ -464,23 +464,32 @@ public partial class MainWindow : Window
         if (!_hotkeyWindowWasActive && longHold) Hide();
     }
 
-    /// <summary>启动时读回上次设的快捷键；关掉过就保持关闭，没设过或存坏了用默认的 Alt+D。</summary>
+    /// <summary>启动时读回上次设的快捷键；没设过就保持未设置，关掉过就保持关闭，存坏了也按未设置处理。</summary>
     private void ApplySavedHotkey()
     {
         var saved = _store.GetMeta("hotkey");
 
-        // 在设置里点过「关闭」：这次启动也不注册，界面照实显示「已关闭」
-        if (HotkeyService.IsOff(saved))
+        // 出厂状态或用户清空过：不注册任何键，界面照实显示「未设置」
+        if (HotkeyService.IsUnset(saved) || HotkeyService.IsOff(saved))
         {
             _hotkey?.Disable();
-            _hotkeyText = HotkeyService.Disabled;
+            _hotkeyText = HotkeyService.IsOff(saved) ? HotkeyService.Disabled : HotkeyService.UnsetText;
+            _hotkeyBeforeOff = string.Empty;
             _vm.HotkeyText = _hotkeyText;
             _vm.IsHotkeyOff = true;
             return;
         }
 
+        // 存坏了（比如手工改了 meta）：当未设置，别让程序起不来
         if (!HotkeyService.TryParse(saved, out var modifiers, out var key))
-            HotkeyService.TryParse(HotkeyService.Default, out modifiers, out key);
+        {
+            _hotkey?.Disable();
+            _hotkeyText = HotkeyService.UnsetText;
+            _hotkeyBeforeOff = string.Empty;
+            _vm.HotkeyText = _hotkeyText;
+            _vm.IsHotkeyOff = true;
+            return;
+        }
 
         _hotkeyText = HotkeyService.Format(modifiers, key);
         _hotkeyBeforeOff = _hotkeyText;
@@ -522,13 +531,34 @@ public partial class MainWindow : Window
         }
 
         if (_hotkey is null) return false;
-        if (!HotkeyService.TryParse(_hotkeyBeforeOff, out var modifiers, out var key)) return false;
+        // 从来没设过键（或刚被清空）：没有组合可恢复，让界面停在「未设置」
+        if (!HotkeyService.TryParse(_hotkeyBeforeOff, out var modifiers, out var key))
+        {
+            _vm.HotkeyText = HotkeyService.UnsetText;
+            _vm.IsHotkeyOff = true;
+            return false;
+        }
         if (!_hotkey.Apply(modifiers, key)) return false;
 
         _hotkeyText = HotkeyService.Format(modifiers, key);
         _vm.HotkeyText = _hotkeyText;
         _vm.IsHotkeyOff = false;
         _store.SetMeta("hotkey", _hotkeyText);
+        return true;
+    }
+
+    /// <summary>
+    /// 清空全局唤起键：注销热键、忘掉组合、meta 记为「未设置」，下次启动也不再自动注册。
+    /// 返回 false 表示本来就没设置过，界面不用变。
+    /// </summary>
+    private bool ClearHotkey()
+    {
+        _hotkey?.Disable();
+        _hotkeyText = HotkeyService.UnsetText;
+        _hotkeyBeforeOff = string.Empty;
+        _vm.HotkeyText = _hotkeyText;
+        _vm.IsHotkeyOff = true;
+        _store.SetMeta("hotkey", HotkeyService.Unset);
         return true;
     }
 
@@ -564,7 +594,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        _settings = new SettingsWindow(_vm, TryApplyHotkey, SetHotkeyEnabled, _shortcuts) { Owner = this };
+        _settings = new SettingsWindow(_vm, TryApplyHotkey, SetHotkeyEnabled, ClearHotkey, _shortcuts) { Owner = this };
         _settings.Closed += (_, _) => _settings = null;
         _settings.ShowDialog();
     }
@@ -1007,6 +1037,46 @@ public partial class MainWindow : Window
     /// <summary>右侧是否开着面板（任务详情或课程详情）。</summary>
     private bool HasOpenSidePanel => _vm.IsDetailVisible || _vm.IsCourseDetailVisible;
 
+    /// <summary>
+    /// Esc 逐层往回收，每次只关一层：
+    /// 课表页的课程详情 → 任务详情 / 课程详情面板 → 最后才把主窗口收进托盘。
+    /// 返回 false 表示这一下 Esc 不归主窗口管（比如输入框里正在编辑）。
+    /// </summary>
+    private bool TryCloseWithEscape()
+    {
+        var schedule = _scheduleView?.DataContext as ScheduleViewModel;
+
+        var target = EscapeLayers.Pick(
+            editingText: false,                     // 输入框在上面的 return 里已经放走了
+            scheduleViewShowing: _vm.IsScheduleView,
+            scheduleDetailOpen: schedule?.IsDetailOpen == true,
+            courseDetailVisible: _vm.IsCourseDetailVisible,
+            taskDetailVisible: _vm.IsDetailVisible);
+
+        switch (target)
+        {
+            case EscapeTarget.ScheduleDetail:
+                schedule!.CloseDetailCommand.Execute(null);
+                return true;
+
+            case EscapeTarget.CourseDetail:
+                _vm.CloseCourseDetailCommand.Execute(null);
+                return true;
+
+            case EscapeTarget.TaskDetail:
+                _vm.CloseDetailCommand.Execute(null);
+                return true;
+
+            case EscapeTarget.Window:
+                // 和点关闭按钮同一条路：进托盘，闹钟和提醒继续跑。
+                Hide();
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
     /// <summary>日程按钮、课表卡片、输入框、滚动条等可交互元素不算「空白」。</summary>
     private static bool IsInteractiveClickTarget(DependencyObject source)
     {
@@ -1044,6 +1114,15 @@ public partial class MainWindow : Window
         // 正在编辑时不抢键：Tab/Enter 的行为交给输入框自己（见 FormNavigation）
         if (Keyboard.FocusedElement is TextBoxBase or ComboBox or PasswordBox) return;
 
+        // 单个键的自定义快捷键（F5、字母、符号）：放在输入框判断之后，打字时不会被抢。
+        // 方向键、Esc、Tab 这些界面自己要用的键录不进来（见 AppShortcuts.CanBindBare）。
+        var bare = _shortcuts.Match(ModifierKeys.None, e.Key == Key.System ? e.SystemKey : e.Key);
+        if (bare is not null && RunShortcut(bare.Value))
+        {
+            e.Handled = true;
+            return;
+        }
+
         // 课表页翻周：左右方向键，跟鼠标在哪无关
         if (HandleScheduleWeekKeys(e)) return;
 
@@ -1065,6 +1144,14 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Esc 逐层往回收：右侧边栏 → 主页面。删除确认条在上面已经先吃掉了 Esc。
+        // 放在「鼠标在面板上就 return」之前，否则光标停在面板上按 Esc 会没反应。
+        if (e.Key == Key.Escape && TryCloseWithEscape())
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (DetailPanel.IsMouseOver || CoursePanel.IsMouseOver) return;
 
         if (ContentHost.IsMouseOver)
@@ -1077,23 +1164,46 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>执行一条自定义快捷键。返回是否真的处理了。</summary>
+    /// <summary>
+    /// 执行一条自定义快捷键。返回是否真的处理了。
+    /// 有一条来回的语义：已经在专注页 / 便签页时再按同一条快捷键就回主页面；
+    /// 设置窗口开着时再按设置快捷键就把它关掉。
+    /// </summary>
     private bool RunShortcut(ShortcutAction action)
     {
-        switch (action)
+        var outcome = ShortcutNavigation.Decide(action, _vm.Mode, _settings is { IsVisible: true });
+
+        switch (outcome)
         {
-            case ShortcutAction.Focus:
-                SwitchToMode(ViewMode.Focus, FocusSegmentButton);
+            case ShortcutOutcome.ReturnHome:
+                SwitchToMode(ShortcutNavigation.Home, DaySegmentButton);
                 return true;
-            case ShortcutAction.Notes:
-                SwitchToMode(ViewMode.Notes, NotesSegmentButton);
-                return true;
-            case ShortcutAction.Settings:
+
+            case ShortcutOutcome.EnterPage:
+                switch (action)
+                {
+                    case ShortcutAction.Focus:
+                        SwitchToMode(ViewMode.Focus, FocusSegmentButton);
+                        return true;
+                    case ShortcutAction.Notes:
+                        SwitchToMode(ViewMode.Notes, NotesSegmentButton);
+                        return true;
+                    default:
+                        return false;
+                }
+
+            case ShortcutOutcome.OpenSettings:
                 ShowSettings();
                 return true;
-            case ShortcutAction.Sync:
+
+            case ShortcutOutcome.CloseSettings:
+                _settings?.Close();
+                return true;
+
+            case ShortcutOutcome.Sync:
                 _vm.SyncCommand.Execute(null);
                 return true;
+
             default:
                 return false;
         }
@@ -1106,10 +1216,18 @@ public partial class MainWindow : Window
         Segment_Click(button, new RoutedEventArgs());
     }
 
-    /// <summary>课表页：← 上一周，→ 下一周。其它视图交给原有导航逻辑。</summary>
+    /// <summary>
+    /// 课表页：← 上一周，→ 下一周。
+    /// 右侧课程详情开着时，方向键改去在课程之间挪（上下=上一节/下一节，左右=紧挨着的那天），
+    /// 那种情况课表页自己处理，这里就不抢了。
+    /// </summary>
     private bool HandleScheduleWeekKeys(KeyEventArgs e)
     {
         if (_vm.Mode != ViewMode.Schedule) return false;
+
+        // 详情开着：方向键归课程导航，翻周让位
+        if (_vm.Schedule.IsDetailOpen) return false;
+
         if (e.Key == Key.Left)
         {
             e.Handled = true;

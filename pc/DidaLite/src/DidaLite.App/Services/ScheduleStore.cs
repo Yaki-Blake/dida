@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Text;
 using DidaLite.Core;
 using System.Text.Encodings.Web;
@@ -11,9 +13,31 @@ namespace DidaLite.App.Services;
 /// <summary>
 /// 一条课表事件。字段名与独立版 schedule_server.py 的 /api/schedule 契约逐字对齐，
 /// 浏览器页面、日历订阅和外部调用方切到内嵌 5080 时不用改一行。
+/// <para>
+/// 实现了 <see cref="INotifyPropertyChanged"/>：课表格子里「当前选中」那门课要能自己
+/// 通知界面加框，选中状态变了才不用重建整个网格。
+/// </para>
 /// </summary>
-public sealed class ScheduleEvent
+public sealed class ScheduleEvent : INotifyPropertyChanged
 {
+    /// <summary>选中状态变了就通知界面，格子里那一圈框跟着改。</summary>
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private bool _isSelected;
+
+    /// <summary>这门课是不是当前选中的那门（右侧详情开着的那门）。</summary>
+    [JsonIgnore]
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (_isSelected == value) return;
+            _isSelected = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
+        }
+    }
+
     [JsonPropertyName("uid")] public string Uid { get; set; } = string.Empty;
     [JsonPropertyName("term")] public string Term { get; set; } = string.Empty;
     [JsonPropertyName("date")] public string Date { get; set; } = string.Empty;

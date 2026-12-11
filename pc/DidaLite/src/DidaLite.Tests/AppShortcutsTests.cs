@@ -102,13 +102,49 @@ public sealed class AppShortcutsTests : IDisposable
         Assert.False(s.Set(ShortcutAction.Settings, ModifierKeys.Control, Key.N));
     }
 
-    [Fact]
-    public void Single_key_without_modifier_is_rejected()
+    [Theory]
+    [InlineData(Key.F5)]
+    [InlineData(Key.F12)]
+    [InlineData(Key.K)]
+    [InlineData(Key.D7)]
+    [InlineData(Key.OemComma)]
+    public void Single_key_shortcut_is_allowed(Key key)
     {
+        // 想要 F5 这种单键就能用：F 键、字母、数字、符号都收
         var s = new AppShortcuts(_store);
 
-        Assert.False(s.Set(ShortcutAction.Focus, ModifierKeys.None, Key.F1));
+        Assert.True(s.Set(ShortcutAction.Focus, ModifierKeys.None, key));
+        Assert.Equal(ShortcutAction.Focus, s.Match(ModifierKeys.None, key));
+    }
+
+    [Theory]
+    [InlineData(Key.Escape)]
+    [InlineData(Key.Tab)]
+    [InlineData(Key.Enter)]
+    [InlineData(Key.Space)]
+    [InlineData(Key.Back)]
+    [InlineData(Key.Delete)]
+    [InlineData(Key.Up)]
+    [InlineData(Key.Left)]
+    [InlineData(Key.LeftCtrl)]
+    [InlineData(Key.LWin)]
+    [InlineData(Key.None)]
+    public void Keys_the_ui_needs_are_refused_as_bare_shortcuts(Key key)
+    {
+        // Esc 要关窗、Tab 要跳格、方向键要翻周，这些不能给自定义动作抢走
+        var s = new AppShortcuts(_store);
+
+        Assert.False(s.Set(ShortcutAction.Focus, ModifierKeys.None, key));
         Assert.Equal(AppShortcuts.EmptyText, s.Text(ShortcutAction.Focus));
+    }
+
+    [Fact]
+    public void Comma_shows_as_a_symbol_not_the_enum_name()
+    {
+        var s = new AppShortcuts(_store);
+        s.Set(ShortcutAction.Focus, ModifierKeys.Control, Key.OemComma);
+
+        Assert.Equal("Ctrl+,", s.Text(ShortcutAction.Focus));
     }
 
     [Fact]
@@ -120,6 +156,43 @@ public sealed class AppShortcutsTests : IDisposable
 
         Assert.Equal(AppShortcuts.EmptyText, s.Text(ShortcutAction.Settings));
         Assert.Null(s.Match(ModifierKeys.Control, Key.K));
+    }
+
+    [Fact]
+    public void Clear_reports_whether_anything_was_removed()
+    {
+        // 设置页每格的重置按钮靠返回值判断「本来就没设」，别让它把提示收回去又弹出来
+        var s = new AppShortcuts(_store);
+
+        Assert.False(s.Clear(ShortcutAction.Focus));   // 本来就是空
+
+        s.Set(ShortcutAction.Focus, ModifierKeys.Control, Key.F);
+        Assert.True(s.Clear(ShortcutAction.Focus));    // 真的删掉了
+        Assert.False(s.Clear(ShortcutAction.Focus));   // 再删一次，没得删
+        Assert.Equal(AppShortcuts.EmptyText, s.Text(ShortcutAction.Focus));
+    }
+
+    [Fact]
+    public void Clearing_one_action_leaves_the_others()
+    {
+        var s = new AppShortcuts(_store);
+        s.Set(ShortcutAction.Focus, ModifierKeys.Control, Key.F);
+        s.Set(ShortcutAction.Notes, ModifierKeys.Control, Key.M);
+
+        Assert.True(s.Clear(ShortcutAction.Focus));
+
+        Assert.Equal(AppShortcuts.EmptyText, s.Text(ShortcutAction.Focus));
+        Assert.Equal("Ctrl+M", s.Text(ShortcutAction.Notes));
+    }
+
+    [Fact]
+    public void Cleared_bindings_stay_empty_after_reload()
+    {
+        var s = new AppShortcuts(_store);
+        s.Set(ShortcutAction.Sync, ModifierKeys.Control, Key.Y);
+        s.Clear(ShortcutAction.Sync);
+
+        Assert.Equal(AppShortcuts.EmptyText, new AppShortcuts(_store).Text(ShortcutAction.Sync));
     }
 
     [Fact]

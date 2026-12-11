@@ -19,20 +19,8 @@ public enum ShortcutAction
 
 public sealed record ShortcutBinding(ModifierKeys Modifiers, Key Key)
 {
-    /// <summary>"Ctrl+Shift+F" 这样给用户看。</summary>
-    public string Display
-    {
-        get
-        {
-            var parts = new List<string>();
-            if ((Modifiers & ModifierKeys.Control) != 0) parts.Add("Ctrl");
-            if ((Modifiers & ModifierKeys.Alt) != 0) parts.Add("Alt");
-            if ((Modifiers & ModifierKeys.Shift) != 0) parts.Add("Shift");
-            if ((Modifiers & ModifierKeys.Windows) != 0) parts.Add("Win");
-            parts.Add(Key.ToString());
-            return string.Join("+", parts);
-        }
-    }
+    /// <summary>"Ctrl+Shift+F" 这样给用户看；逗号之类的符号键显示成符号本身。</summary>
+    public string Display => KeyText.Format(Modifiers, Key);
 
     /// <summary>和一次按键事件是否相符。忽略左右修饰键差异。</summary>
     public bool Matches(ModifierKeys modifiers, Key key) => Modifiers == modifiers && Key == key;
@@ -76,6 +64,27 @@ public sealed class AppShortcuts
         _ => string.Empty,
     };
 
+    /// <summary>
+    /// 不带修饰键的单个键能不能当快捷键。
+    /// 放开 F 键、字母、数字与符号（打字时焦点在输入框，窗口不会抢），
+    /// 但 Esc / Tab / Enter / 空格 / 退格 / Delete / 方向键 / 单按修饰键 一律留着给界面自己用。
+    /// </summary>
+    public static bool CanBindBare(Key key) => key switch
+    {
+        Key.None => false,
+        Key.Escape or Key.Tab or Key.Enter or Key.Space => false,
+        Key.Back or Key.Delete or Key.Insert => false,
+        Key.Up or Key.Down or Key.Left or Key.Right => false,
+        Key.Home or Key.End or Key.PageUp or Key.PageDown => false,
+        Key.LeftCtrl or Key.RightCtrl => false,
+        Key.LeftAlt or Key.RightAlt => false,
+        Key.LeftShift or Key.RightShift => false,
+        Key.LWin or Key.RWin => false,
+        Key.Apps or Key.Sleep or Key.Pause => false,
+        Key.ImeProcessed or Key.DeadCharProcessed => false,
+        _ => true,
+    };
+
     /// <summary>所有动作的固定顺序，设置页照这个顺序渲染。</summary>
     public static readonly ShortcutAction[] All =
     [
@@ -88,7 +97,8 @@ public sealed class AppShortcuts
     /// <summary>设置一条；返回 false 表示和其它动作或已有快捷键冲突。</summary>
     public bool Set(ShortcutAction action, ModifierKeys modifiers, Key key)
     {
-        if (modifiers == ModifierKeys.None) return false;
+        // 单键也允许（F5、字母、符号都行），但会把「打字 / 系统操作」抢走的键一律拒掉
+        if (modifiers == ModifierKeys.None && !CanBindBare(key)) return false;
 
         var binding = new ShortcutBinding(modifiers, key);
 
@@ -109,15 +119,18 @@ public sealed class AppShortcuts
         return true;
     }
 
-    public void Clear(ShortcutAction action)
+    /// <summary>清掉一条；返回 false 表示本来就是未设置。</summary>
+    public bool Clear(ShortcutAction action)
     {
-        if (_map.Remove(action)) Save();
+        if (!_map.Remove(action)) return false;
+        Save();
+        return true;
     }
 
-    /// <summary>全局 Handler 用：这一下按键该触发哪个动作，没有就返回 null。</summary>
+    /// <summary>全局 Handler 用：这一下按键该触发哪个动作，没有就返回 null。单键也算。</summary>
     public ShortcutAction? Match(ModifierKeys modifiers, Key key)
     {
-        if (modifiers == ModifierKeys.None) return null;
+        if (key == Key.None) return null;
         foreach (var (action, binding) in _map)
             if (binding.Matches(modifiers, key)) return action;
         return null;

@@ -302,6 +302,7 @@ public sealed partial class ScheduleViewModel : ObservableObject
         IsEditingOnceNote = false;
 
         IsDetailOpen = true;
+        MarkSelectedCourse();
     }
 
     /// <summary>把长期备注的正文同步到只读展示区（空的时候给一句占位）。</summary>
@@ -419,18 +420,70 @@ public sealed partial class ScheduleViewModel : ObservableObject
         SaveOnceNoteCore(silent: false);
     }
 
-    /// <summary>直接关掉面板时，两份备注里未点保存的改动都自动落盘，避免误丢。</summary>
+    /// <summary>两份备注里未点保存的改动都自动落盘，避免误丢。</summary>
+    private void FlushPendingNotes()
+    {
+        if (!IsDetailOpen) return;
+
+        if (!string.Equals(NoteText ?? string.Empty, _savedNote, StringComparison.Ordinal))
+            SaveLongNote(silent: true);
+        if (!string.Equals(OnceNoteText ?? string.Empty, _savedOnceNote, StringComparison.Ordinal))
+            SaveOnceNoteCore(silent: true);
+    }
+
+    /// <summary>直接关掉面板时，先把没点保存的备注落盘。</summary>
     [RelayCommand]
     private void CloseDetail()
     {
-        if (IsDetailOpen)
+        FlushPendingNotes();
+        IsDetailOpen = false;
+        MarkSelectedCourse();
+    }
+
+    /// <summary>
+    /// 详情开着时按方向键 / WASD：在课程之间挪一格，右栏跟着换课。
+    /// 上下 = 上一节 / 下一节（按时间顺序，跨天也照时间走），
+    /// 左右 = 紧挨着的那一天（同节次优先）。
+    /// 挪之前先把当前这门课的备注落盘，免得手一快切换就丢了。
+    /// </summary>
+    public void MoveSelection(CourseDirection direction)
+    {
+        if (!IsDetailOpen || _detailEvent is null) return;
+
+        // 本周所有课，按「星期几 → 节次 → 开始时间」排好，上下就是时间的上一节 / 下一节
+        var weekEvents = _store.Events
+            .Where(e => e.Week == Week)
+            .OrderBy(e => e.Weekday)
+            .ThenBy(e => e.Slot)
+            .ThenBy(e => e.Start, StringComparer.Ordinal)
+            .ToList();
+
+        var entries = new List<CourseEntry>(weekEvents.Count);
+        var byId = new Dictionary<int, ScheduleEvent>();
+        for (var i = 0; i < weekEvents.Count; i++)
         {
-            if (!string.Equals(NoteText ?? string.Empty, _savedNote, StringComparison.Ordinal))
-                SaveLongNote(silent: true);
-            if (!string.Equals(OnceNoteText ?? string.Empty, _savedOnceNote, StringComparison.Ordinal))
-                SaveOnceNoteCore(silent: true);
+            entries.Add(new CourseEntry(i, weekEvents[i].Weekday, weekEvents[i].Slot));
+            byId[i] = weekEvents[i];
         }
 
-        IsDetailOpen = false;
+        var currentIndex = weekEvents.IndexOf(_detailEvent);
+        if (currentIndex < 0) return;
+
+        var current = new CourseEntry(currentIndex, _detailEvent.Weekday, _detailEvent.Slot);
+        if (CourseNavigator.Step(entries, current, direction) is not { } target) return;
+
+        if (!byId.TryGetValue(target.Id, out var next)) return;
+
+        FlushPendingNotes();
+        OpenCourse(next);
+    }
+
+    /// <summary>
+    /// 把「当前选中的课」标到格子上：只有那一门带框 + 「已选中」角标，其它课不带。
+    /// 详情栏开着时才有选中项。
+    /// </summary>
+    private void MarkSelectedCourse()
+    {
+        CourseSelection.Mark(_store.Events, IsDetailOpen ? _detailEvent : null);
     }
 }

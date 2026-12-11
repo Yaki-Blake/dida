@@ -23,6 +23,46 @@
         <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource MetaText}">
             <Setter Property="Margin" Value="0,10,0,6" />
         </Style>
+
+        <!-- 格子右上角的重置按钮：平时几乎看不见，鼠标移上去才显形 -->
+        <Style x:Key="ShortcutReset" TargetType="Button">
+            <Setter Property="Width" Value="20" />
+            <Setter Property="Height" Value="20" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,4,4,0" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource text-tertiary}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" CornerRadius="10" Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource bg-hover}" />
+                                <Setter Property="Foreground" Value="{DynamicResource text-primary}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 快捷键格子：整块白底 + 细框，一眼看出「这里能点」 -->
+        <Style x:Key="ShortcutCell" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource bg-app}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource line}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusM}" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
     </Window.Resources>
 
     <Grid>
@@ -87,65 +127,171 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 快捷键 -->
+                <!-- 快捷键：唤起与四个页面动作排成带框格子，一行两个，唤起放第一个；总开关在标题右边 -->
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
-                        <TextBlock Text="快捷键" Style="{StaticResource SectionTitle}" />
-
-                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                            <Button x:Name="HotkeyButton" Style="{StaticResource GhostButton}"
-                                    Click="HotkeyButton_Click"
-                                    AutomationProperties.AutomationId="HotkeyButton"
-                                    ToolTip="点击后按下想用的组合键，Esc 取消">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="唤起快捷键" VerticalAlignment="Center" />
-                                    <TextBlock Text="{Binding HotkeyText}" Margin="8,0,0,0" VerticalAlignment="Center"
-                                               Foreground="{DynamicResource text-secondary}"
-                                               AutomationProperties.AutomationId="HotkeyValue" />
-                                </StackPanel>
-                            </Button>
-
-                            <!-- 应用内快捷键：默认全空，点一下按组合录制；右键清除 -->
-                            <TextBlock Text="页面快捷键（点按钮录制，右键清除；默认未设置）"
-                                       Style="{StaticResource HintText}" Margin="0,16,0,6" />
-                            <WrapPanel>
-                                <Button x:Name="ShortcutFocus" Tag="Focus" Content="未设置"
-                                        Style="{StaticResource GhostButton}" Margin="0,0,8,6"
-                                        Click="ShortcutButton_Click" MouseRightButtonUp="ShortcutButton_RightClick"
-                                        ToolTip="切到专注页：点一下后按组合键，右键清除" />
-                                <Button x:Name="ShortcutSettings" Tag="Settings" Content="未设置"
-                                        Style="{StaticResource GhostButton}" Margin="0,0,8,6"
-                                        Click="ShortcutButton_Click" MouseRightButtonUp="ShortcutButton_RightClick"
-                                        ToolTip="打开设置：点一下后按组合键，右键清除" />
-                                <Button x:Name="ShortcutNotes" Tag="Notes" Content="未设置"
-                                        Style="{StaticResource GhostButton}" Margin="0,0,8,6"
-                                        Click="ShortcutButton_Click" MouseRightButtonUp="ShortcutButton_RightClick"
-                                        ToolTip="切到便签页：点一下后按组合键，右键清除" />
-                                <Button x:Name="ShortcutSync" Tag="Sync" Content="未设置"
-                                        Style="{StaticResource GhostButton}" Margin="0,0,8,6"
-                                        Click="ShortcutButton_Click" MouseRightButtonUp="ShortcutButton_RightClick"
-                                        ToolTip="立即同步：点一下后按组合键，右键清除" />
-                            </WrapPanel>
-
-                            <!-- 开着的时候显示「关闭」，关掉之后变成「开启」，点一下按原组合恢复 -->
+                        <!-- 标题右边紧跟热键总开关：只报状态（已开启 / 已关闭），点一下切换 -->
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="快捷键" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
                             <Button x:Name="HotkeyToggleButton"
+                                    Style="{StaticResource GhostButton}"
+                                    Margin="10,0,0,0"
+                                    VerticalAlignment="Center"
                                     Click="HotkeyToggle_Click"
-                                    Margin="14,0,0,0"
-                                    AutomationProperties.AutomationId="HotkeyToggleButton">
-                                <Button.Style>
-                                    <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
-                                        <Setter Property="Content" Value="关闭" />
-                                        <Setter Property="ToolTip" Value="关掉全局快捷键，不再响应 Alt+D 之类的组合" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsHotkeyOff}" Value="True">
-                                                <Setter Property="Content" Value="开启" />
-                                                <Setter Property="ToolTip" Value="按关闭前的组合重新启用快捷键" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Button.Style>
+                                    AutomationProperties.AutomationId="HotkeyToggleButton"
+                                    ToolTip="点一下关掉所有全局唤起；再点一次按原来的组合恢复">
+                                <TextBlock FontSize="12">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Text" Value="已开启" />
+                                            <Style.Triggers>
+                                                <!-- 没设键或被关掉，都是「已关闭」 -->
+                                                <DataTrigger Binding="{Binding IsHotkeyOff}" Value="True">
+                                                    <Setter Property="Text" Value="已关闭" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                             </Button>
                         </StackPanel>
+                        <TextBlock Text="点格子录制组合键，右键清除；右上角 ✕ 单独清空这一格；全部默认未设置"
+                                   Style="{StaticResource HintText}"
+                                   HorizontalAlignment="Left"
+                                   TextWrapping="Wrap"
+                                   Margin="0,12,0,6" />
+                        <Grid>
+                            <!-- 间隔列/行而不是 margin，左右两格宽度才真正相等 -->
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="8" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="8" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Border Style="{StaticResource ShortcutCell}" MinHeight="56" Grid.Row="0" Grid.Column="0">
+                                <Grid>
+                                    <Button x:Name="HotkeyButton"
+                                        Style="{StaticResource GhostButton}" Height="54" Padding="0"
+                                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                        Click="HotkeyButton_Click"
+                                        AutomationProperties.AutomationId="HotkeyButton"
+                                        ToolTip="点击后按下想用的组合键，Esc 取消">
+                                    <StackPanel Margin="0,4" VerticalAlignment="Center">
+                                        <TextBlock Text="唤起" Style="{StaticResource MetaText}"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock Text="{Binding HotkeyText}" FontSize="13" Margin="0,3,0,0"
+                                                   HorizontalAlignment="Center"
+                                                   AutomationProperties.AutomationId="HotkeyValue" />
+                                    </StackPanel>
+                                    </Button>
+                                    <!-- 单独一个重置：只清这一个键 -->
+                                    <Button Style="{StaticResource ShortcutReset}"
+                                        Content="✕"
+                                        Tag=""
+                                        Click="ResetShortcut_Click"
+                                        AutomationProperties.AutomationId="ResetHotkey"
+                                        ToolTip="把这个键清回「未设置」" />
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource ShortcutCell}" MinHeight="56" Grid.Row="0" Grid.Column="2">
+                                <Grid>
+                                    <Button x:Name="ShortcutFocus" Tag="Focus"
+                                        Style="{StaticResource GhostButton}" Height="54" Padding="0"
+                                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                        Click="ShortcutButton_Click" MouseRightButtonUp="ShortcutButton_RightClick"
+                                        ToolTip="切到专注页：点一下后按组合键，右键清除">
+                                    <StackPanel Margin="0,4" VerticalAlignment="Center">
+                                        <TextBlock Text="专注页" Style="{StaticResource MetaText}"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock x:Name="ShortcutFocusValue" Text="未设置" FontSize="13" Margin="0,3,0,0"
+                                                   HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                    </Button>
+                                    <!-- 单独一个重置：只清这一个键 -->
+                                    <Button Style="{StaticResource ShortcutReset}"
+                                        Content="✕"
+                                        Tag="Focus"
+                                        Click="ResetShortcut_Click"
+                                        AutomationProperties.AutomationId="ResetShortcutFocus"
+                                        ToolTip="把这个键清回「未设置」" />
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource ShortcutCell}" MinHeight="56" Grid.Row="2" Grid.Column="0">
+                                <Grid>
+                                    <Button x:Name="ShortcutSettings" Tag="Settings"
+                                        Style="{StaticResource GhostButton}" Height="54" Padding="0"
+                                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                        Click="ShortcutButton_Click" MouseRightButtonUp="ShortcutButton_RightClick"
+                                        ToolTip="打开设置：点一下后按组合键，右键清除">
+                                    <StackPanel Margin="0,4" VerticalAlignment="Center">
+                                        <TextBlock Text="设置" Style="{StaticResource MetaText}"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock x:Name="ShortcutSettingsValue" Text="未设置" FontSize="13" Margin="0,3,0,0"
+                                                   HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                    </Button>
+                                    <!-- 单独一个重置：只清这一个键 -->
+                                    <Button Style="{StaticResource ShortcutReset}"
+                                        Content="✕"
+                                        Tag="Settings"
+                                        Click="ResetShortcut_Click"
+                                        AutomationProperties.AutomationId="ResetShortcutSettings"
+                                        ToolTip="把这个键清回「未设置」" />
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource ShortcutCell}" MinHeight="56" Grid.Row="2" Grid.Column="2">
+                                <Grid>
+                                    <Button x:Name="ShortcutNotes" Tag="Notes"
+                                        Style="{StaticResource GhostButton}" Height="54" Padding="0"
+                                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                        Click="ShortcutButton_Click" MouseRightButtonUp="ShortcutButton_RightClick"
+                                        ToolTip="切到便签页：点一下后按组合键，右键清除">
+                                    <StackPanel Margin="0,4" VerticalAlignment="Center">
+                                        <TextBlock Text="便签页" Style="{StaticResource MetaText}"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock x:Name="ShortcutNotesValue" Text="未设置" FontSize="13" Margin="0,3,0,0"
+                                                   HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                    </Button>
+                                    <!-- 单独一个重置：只清这一个键 -->
+                                    <Button Style="{StaticResource ShortcutReset}"
+                                        Content="✕"
+                                        Tag="Notes"
+                                        Click="ResetShortcut_Click"
+                                        AutomationProperties.AutomationId="ResetShortcutNotes"
+                                        ToolTip="把这个键清回「未设置」" />
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource ShortcutCell}" MinHeight="56" Grid.Row="4" Grid.Column="0">
+                                <Grid>
+                                    <Button x:Name="ShortcutSync" Tag="Sync"
+                                        Style="{StaticResource GhostButton}" Height="54" Padding="0"
+                                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                        Click="ShortcutButton_Click" MouseRightButtonUp="ShortcutButton_RightClick"
+                                        ToolTip="立即同步：点一下后按组合键，右键清除">
+                                    <StackPanel Margin="0,4" VerticalAlignment="Center">
+                                        <TextBlock Text="同步" Style="{StaticResource MetaText}"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock x:Name="ShortcutSyncValue" Text="未设置" FontSize="13" Margin="0,3,0,0"
+                                                   HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                    </Button>
+                                    <!-- 单独一个重置：只清这一个键 -->
+                                    <Button Style="{StaticResource ShortcutReset}"
+                                        Content="✕"
+                                        Tag="Sync"
+                                        Click="ResetShortcut_Click"
+                                        AutomationProperties.AutomationId="ResetShortcutSync"
+                                        ToolTip="把这个键清回「未设置」" />
+                                </Grid>
+                            </Border>
+                        </Grid>
                     </StackPanel>
                 </Border>
 

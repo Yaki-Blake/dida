@@ -34,6 +34,17 @@ public partial class CourseDetailContent : UserControl
         // 不用再点一次输入框（那一下点击在用户眼里就是「第一次根本没生效」）。
         LongNoteBox.IsVisibleChanged += (_, e) => FocusEditor(LongNoteBox, e.NewValue);
         OnceNoteBox.IsVisibleChanged += (_, e) => FocusEditor(OnceNoteBox, e.NewValue);
+
+        // Tab 从长期备注直接进单次备注：单次备注框此刻还是隐藏的，原生 Tab 找不到它，
+        // 所以先让它进入编辑态（显示出来就会自动聚焦），这一下 Tab 不再交给 FormNavigation。
+        LongNoteBox.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Tab || (Keyboard.Modifiers & ModifierKeys.Shift) != 0) return;
+            if (DataContext is not ViewModels.ScheduleViewModel vm) return;
+
+            vm.EditOnceNoteCommand.Execute(null);
+            e.Handled = true;
+        };
     }
 
     /// <summary>点「关闭」时执行：课表页收自己的卡片，主界面收右侧面板。</summary>
