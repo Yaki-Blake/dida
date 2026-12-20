@@ -164,11 +164,27 @@
                         Margin="0,1,5,1"
                         Padding="9,3,6,0">
                     <StackPanel VerticalAlignment="Top">
-                        <TextBlock Text="{Binding Name}"
-                                   FontSize="{StaticResource FontSize12}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource text-primary}"
-                                   TextTrimming="CharacterEllipsis" />
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
+                                        VerticalAlignment="Center" Margin="6,0,2,0">
+                                <Ellipse Width="6" Height="6"
+                                         Fill="{Binding Course.Name, Converter={StaticResource CourseStroke}}"
+                                         Margin="0,0,3,0"
+                                         ToolTip="有长期备注（本课所有课次）"
+                                         Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
+                                <Ellipse Width="6" Height="6"
+                                         Stroke="{Binding Course.Name, Converter={StaticResource CourseStroke}}"
+                                         StrokeThickness="1.5"
+                                         ToolTip="有单次备注（仅这一次课）"
+                                         Visibility="{Binding HasOnceNote, Converter={StaticResource BoolToVis}}" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding Name}"
+                                       FontSize="{StaticResource FontSize12}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource text-primary}"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding Name}" />
+                        </DockPanel>
                         <TextBlock Text="{Binding TimeText}"
                                    FontFamily="{StaticResource NumericFont}"
                                    FontSize="{StaticResource FontSize11}"
@@ -188,6 +204,13 @@
                                    Foreground="{DynamicResource text-secondary}"
                                    TextTrimming="CharacterEllipsis"
                                    Visibility="{Binding ShowTeacher, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock Text="{Binding NotePreview}"
+                                   FontSize="{StaticResource FontSize11}"
+                                   Margin="0,1,0,0"
+                                   Foreground="{DynamicResource text-secondary}"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding NotePreview}"
+                                   Visibility="{Binding ShowNote, Converter={StaticResource BoolToVis}}" />
                     </StackPanel>
                 </Border>
             </Border>

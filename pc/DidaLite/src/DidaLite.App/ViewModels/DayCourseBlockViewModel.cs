@@ -54,6 +54,32 @@ public sealed class DayCourseBlockViewModel
     /// <summary>老师，单独一行，短课名挤不下时优先让位。</summary>
     public string TeacherText => Course.Teacher?.Trim() ?? string.Empty;
 
+    /// <summary>长期备注正文（这门课每次课共用）。</summary>
+    public string NoteText => ScheduleNotes.GetLong(Course.Name);
+
+    /// <summary>单次备注正文（只这一天这一次课）。</summary>
+    public string OnceNoteText => ScheduleNotes.GetOnce(Course);
+
+    /// <summary>有长期备注：圆点标记用。直接读正文比依赖 ApplyTo 的打点时机更稳。</summary>
+    public bool HasNote => NoteText.Length > 0;
+
+    /// <summary>有单次备注：空心圈标记用。</summary>
+    public bool HasOnceNote => OnceNoteText.Length > 0;
+
+    /// <summary>块内备注预览：优先单次备注（更具体），没有再退到长期备注；换行压成一行。</summary>
+    public string NotePreview
+    {
+        get
+        {
+            var text = OnceNoteText;
+            if (text.Length == 0) text = NoteText;
+            return text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        }
+    }
+
+    /// <summary>块够高（一节课以上）且有备注时，才在块内直接显示备注预览。</summary>
+    public bool ShowNote => Height >= 70 && NotePreview.Length > 0;
+
     public string PeriodText => string.IsNullOrWhiteSpace(Course.Period)
         ? string.Empty
         : $"第 {Course.Period} 节";
@@ -79,6 +105,10 @@ public sealed class DayCourseBlockViewModel
             if (meta.Length > 0) lines.Add(meta);
             lines.Add(CourseDate);
             if (!string.IsNullOrWhiteSpace(Course.WeeksExpr)) lines.Add(Course.WeeksExpr);
+            var note = NoteText;
+            if (note.Length > 0) lines.Add("长期备注：" + note);
+            var once = OnceNoteText;
+            if (once.Length > 0) lines.Add("单次备注：" + once);
             return string.Join(Environment.NewLine, lines);
         }
     }
