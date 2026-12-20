@@ -8,6 +8,7 @@ namespace DidaLite.Data.Sync;
 /// </summary>
 public interface ITaskStore
 {
+    Task InitializeAsync();
     /// <summary>读取该用户 rev 大于游标的全部任务，含墓碑。</summary>
     Task<IReadOnlyList<TaskItem>> GetChangedSinceAsync(int userId, long sinceRev, CancellationToken ct = default);
 
@@ -28,6 +29,7 @@ public interface ITaskStore
 /// </summary>
 public interface IAlarmStore
 {
+    Task InitializeAsync();
     /// <summary>该账号全部未删除的闹钟。</summary>
     Task<IReadOnlyList<AlarmItem>> GetAlarmsAsync(int userId, CancellationToken ct = default);
 
@@ -44,6 +46,7 @@ public interface IAlarmStore
 /// </summary>
 public interface INoteStore
 {
+    Task InitializeAsync();
     /// <summary>读取该用户 rev 大于游标的全部便签，含墓碑。</summary>
     Task<IReadOnlyList<NoteItem>> GetChangedSinceAsync(int userId, long sinceRev, CancellationToken ct = default);
 
@@ -64,6 +67,7 @@ public interface INoteStore
 /// </summary>
 public interface IScheduleNoteStore
 {
+    Task InitializeAsync();
     /// <summary>读取该用户全部课表备注快照（含墓碑）——全量同步用，不看游标。</summary>
     Task<IReadOnlyList<ScheduleNoteItem>> GetAllAsync(int userId, CancellationToken ct = default);
 

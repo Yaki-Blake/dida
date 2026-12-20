@@ -90,6 +90,13 @@ internal static class Program
         IAlarmStore alarms = new LocalAlarmStore(store.DbPath);
         INoteStore notes = new LocalNoteStore(store.DbPath);
         IScheduleNoteStore scheduleNotes = new LocalScheduleNoteStore(store.DbPath);
+        var syncLog = new SyncLogStore(store.DbPath);
+        // v2 push 直接写实体表（绕过各 store），必须先建好表/升级主键，再引导 sync_log。
+        tasks.InitializeAsync().GetAwaiter().GetResult();
+        alarms.InitializeAsync().GetAwaiter().GetResult();
+        notes.InitializeAsync().GetAwaiter().GetResult();
+        scheduleNotes.InitializeAsync().GetAwaiter().GetResult();
+        syncLog.InitializeAsync().GetAwaiter().GetResult();
 
         var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
 
@@ -109,7 +116,7 @@ internal static class Program
 
         Console.WriteLine();
 
-        var api = new Api(tasks, users, alarms, notes, scheduleNotes, null, options);
+        var api = new Api(tasks, users, alarms, notes, scheduleNotes, null, syncLog, options);
         api.Run();
         return 0;
     }

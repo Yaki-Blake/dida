@@ -14,7 +14,7 @@ namespace DidaLite.Data.Sync;
 /// 两种后端共用同一套协议：单机模式打本机 5080（回环免鉴权），
 /// 远程模式打自建服务器（先 /login 换 token，再带 X-Token 请求）。
 /// </summary>
-public sealed class SyncClient
+public sealed partial class SyncClient
 {
     public const string DefaultUrl = "http://127.0.0.1:5080/sync";
 
@@ -226,6 +226,9 @@ public sealed class SyncClient
 
     public async Task<SyncStats> SyncAsync(CancellationToken ct = default)
     {
+        // v2 协议开关（远程模式 + DIDA_SYNC_PROTOCOL=v2）：双栈分流，v1 原流程不动
+        if (UseV2) return await SyncV2Async(ct);
+
         EnsureAccountRecorded();
 
         // 全量快照同步：每次上传本端整份日历（含墓碑），服务器按修改时间逐条合并。

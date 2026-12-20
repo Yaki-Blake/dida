@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 object SyncEngine {
 
     fun run(context: Context, db: Db): String {
+        if (SyncEngineV2.enabled(db)) return SyncEngineV2.run(context, db)
         val base = Api.normalize(db.getMeta("server_url") ?: Api.DefaultServerUrl)
         if (base.isNullOrEmpty()) throw IllegalStateException("先到「设置」里填服务器地址")
         val token = db.getMeta("token") ?: throw IllegalStateException(
@@ -123,6 +124,7 @@ object SyncEngine {
         val last = db.getMeta(AUTO_SYNC_AT)?.toLongOrNull() ?: 0L
         if (now - last < AUTO_SYNC_GAP_MS) return
         db.setMeta(AUTO_SYNC_AT, now.toString())
+        // 双栈分流：v2 开关打开走 v2，其余走 v1。节流与异常吞掉对两栈一致。
         runCatching { run(context, db) }
         onSynced?.invoke()
     }

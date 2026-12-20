@@ -37,18 +37,20 @@ internal sealed class Api
     private readonly IAlarmStore _alarms;
     private readonly INoteStore _notes;
     private readonly IScheduleNoteStore _scheduleNotes;
+    private readonly SyncLogStore _syncLog;
     private readonly LocalStore? _local;
     private readonly Options _options;
     private readonly ConcurrentDictionary<string, List<DateTime>> _failures = new();
 
     public Api(ITaskStore store, IUserStore users, IAlarmStore alarms, INoteStore notes,
-        IScheduleNoteStore scheduleNotes, LocalStore? local, Options options)
+        IScheduleNoteStore scheduleNotes, LocalStore? local, SyncLogStore syncLog, Options options)
     {
         _store = store;
         _users = users;
         _alarms = alarms;
         _notes = notes;
         _scheduleNotes = scheduleNotes;
+        _syncLog = syncLog;
         _local = local;
         _options = options;
     }
@@ -129,6 +131,9 @@ internal sealed class Api
         app.MapPost("/login", LoginAsync);
         app.MapGet("/sync", GetAsync);
         app.MapPost("/sync", PostAsync);
+        app.MapPost("/v2/push", V2PushAsync);
+        app.MapGet("/v2/pull", V2PullAsync);
+        app.MapGet("/v2/snapshot", V2SnapshotAsync);
 
         Console.WriteLine($"监听 0.0.0.0:{_options.Port}，健康检查 http://127.0.0.1:{_options.Port}/api/health");
         app.Run();
@@ -235,6 +240,38 @@ internal sealed class Api
                 scheduleNotes), Json);
     }
 
+    /// <summary>POST /v2/push：三支柱协议——服务器单调裁决 + base_version 三方合并 + mutation_id 幂等。</summary>
+    private async Task V2PushAsync(HttpContext ctx)
+    {
+        var userId = (int)(ctx.Items["uid"] ?? 0);
+        var request = await ReadJsonAsync<V2PushRequest>(ctx);
+        if (request is null)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await ctx.Response.WriteAsJsonAsync(new { error = "请求体不是合法的 JSON" }, Json);
+            return;
+        }
+        var response = await _syncLog.PushAsync(userId, request);
+        await ctx.Response.WriteAsJsonAsync(response, Json);
+    }
+
+    /// <summary>GET /v2/pull?cursor=seq&amp;limit=500：按全局 seq 增量拉取，顺序与机器时钟无关。</summary>
+    private async Task V2PullAsync(HttpContext ctx)
+    {
+        var userId = (int)(ctx.Items["uid"] ?? 0);
+        var cursor = long.TryParse(ctx.Request.Query["cursor"], out var c) ? c : 0;
+        var limit = int.TryParse(ctx.Request.Query["limit"], out var l) ? l : 500;
+        var response = await _syncLog.PullAsync(userId, cursor, limit);
+        await ctx.Response.WriteAsJsonAsync(response, Json);
+    }
+
+    /// <summary>GET /v2/snapshot：新设备或 base 重置后取全量最新快照。</summary>
+    private async Task V2SnapshotAsync(HttpContext ctx)
+    {
+        var userId = (int)(ctx.Items["uid"] ?? 0);
+        var response = await _syncLog.SnapshotAsync(userId);
+        await ctx.Response.WriteAsJsonAsync(response, Json);
+    }
     private static object Payload(long maxRev, IEnumerable<object>? accepted, IEnumerable<object>? rejected,
         IReadOnlyList<TaskItem> tasks, IReadOnlyList<AlarmItem> alarms,
         IReadOnlyList<NoteItem> notes, long noteMaxRev, IReadOnlyList<AcceptedChange>? noteAccepted,

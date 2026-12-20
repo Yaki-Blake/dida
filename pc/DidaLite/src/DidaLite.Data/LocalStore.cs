@@ -7,7 +7,7 @@ namespace DidaLite.Data;
 /// <summary>
 /// PC 端本地库（SQLite）。每端持有完整副本，断网可全功能使用。
 /// </summary>
-public sealed class LocalStore
+public sealed partial class LocalStore
 {
     private const string Columns =
         "id, title, note, location, start_at, due_at, remind_at, repeat_rule, done, deleted, updated_at, rev, dirty, reminded_at, all_day";

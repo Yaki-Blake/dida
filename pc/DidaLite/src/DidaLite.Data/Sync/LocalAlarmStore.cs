@@ -40,6 +40,8 @@ public sealed class LocalAlarmStore : IAlarmStore
         return conn;
     }
 
+    public Task InitializeAsync() => EnsureAsync();
+
     private async Task EnsureAsync()
     {
         if (_schema is null) _schema = CreateSchemaAsync();

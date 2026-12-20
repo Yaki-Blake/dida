@@ -81,6 +81,12 @@ public static class EnvFile
         DIDA_REMOTE_USER=
         DIDA_REMOTE_PASSWORD=
 
+        # ---- 同步协议 ----
+        # v2 = 服务端单调 version 权威协议；留空 = 旧 /sync 协议（默认）。
+        # 只有服务器已部署 v2 后才改成 v2；切换后首轮会以服务器数据全量对齐本地一次。
+        # 服务器未部署 v2 时开启会导致 404，切勿提前开启。
+        DIDA_SYNC_PROTOCOL=
+
         """;
 
     /// <summary>首次运行时写一份模板；目录不可写（比如装在 Program Files 且没有权限）就跳过，纯本地模式照常可用。</summary>

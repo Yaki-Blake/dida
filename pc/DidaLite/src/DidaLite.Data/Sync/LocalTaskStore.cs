@@ -34,6 +34,8 @@ public sealed class LocalTaskStore : ITaskStore
     /// 服务端权威库用复合主键 (user_id, id)，彻底隔离不同用户的同 id 任务。
     /// 桌面端 LocalStore 建的是 id 单主键表（本地单用户槽位 0），这里在首次使用时就地升级。
     /// </summary>
+    public Task InitializeAsync() => EnsureAsync();
+
     private async Task EnsureAsync()
     {
         if (_schema is null) _schema = CreateSchemaAsync();

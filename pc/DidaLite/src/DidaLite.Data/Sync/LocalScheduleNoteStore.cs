@@ -31,6 +31,8 @@ public sealed class LocalScheduleNoteStore : IScheduleNoteStore
         }.ToString();
     }
 
+    public Task InitializeAsync() => EnsureAsync();
+
     private async Task EnsureAsync()
     {
         if (_schema is null) _schema = CreateSchemaAsync();
