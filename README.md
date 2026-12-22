@@ -10,9 +10,9 @@
 | :---: | :---: | :---: |
 | ![课表](docs/design/shots/readme/preview-schedule.png) | ![学业](docs/design/shots/readme/preview-study.png) | ![专注](docs/design/shots/readme/preview-focus.png) |
 
-| 第二课堂 | 设置 |
-| :---: | :---: |
-| ![第二课堂](docs/design/shots/readme/preview-second.png) | ![设置](docs/design/shots/readme/preview-settings.png) |
+| 第二课堂（活动） | 第二课堂（个人） | 设置 |
+| :---: | :---: | :---: |
+| ![第二课堂（活动）](docs/design/shots/readme/preview-second.png) | ![第二课堂（个人）](docs/design/shots/readme/preview-second-personal.png) | ![设置](docs/design/shots/readme/preview-settings.png) |
 
 > 课表支持固定色块 + 上下滑动，教室与教师完整显示；底栏可在五个页面间切换。
 
