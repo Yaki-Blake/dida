@@ -4,6 +4,8 @@
 
 ## 界面预览
 
+### 手机端
+
 手机端五个页面（纸感主题、底部导航固定）：
 
 | 课表 | 学业 | 专注 |
@@ -15,6 +17,28 @@
 | ![第二课堂（活动）](docs/design/shots/readme/preview-second.png) | ![第二课堂（个人）](docs/design/shots/readme/preview-second-personal.png) | ![设置](docs/design/shots/readme/preview-settings.png) |
 
 > 课表支持固定色块 + 上下滑动，教室与教师完整显示；底栏可在五个页面间切换。
+
+### 电脑端
+
+电脑端（Windows / WPF）界面：课表、日 / 周 / 月 / 年视图、专注、已完成与设置。
+
+| 课表（周视图） | 日视图 |
+| :---: | :---: |
+| ![课表](docs/design/shots/readme/pc-schedule.png) | ![日视图](docs/design/shots/readme/pc-day.png) |
+
+| 周视图 | 月视图 |
+| :---: | :---: |
+| ![周视图](docs/design/shots/readme/pc-week.png) | ![月视图](docs/design/shots/readme/pc-month.png) |
+
+| 年视图 | 专注 |
+| :---: | :---: |
+| ![年视图](docs/design/shots/readme/pc-year.png) | ![专注](docs/design/shots/readme/pc-focus.png) |
+
+| 已完成 | 设置 |
+| :---: | :---: |
+| ![已完成](docs/design/shots/readme/pc-done.png) | ![设置](docs/design/shots/readme/pc-settings.png) |
+
+> 课表支持教务导入与一键同步；日 / 周 / 月 / 年四种视图随时切换；专注内置倒计时、秒表与闹钟；已完成可回看历史；设置里可配同步服务器与全局快捷键。
 
 ## 快速上手
 
