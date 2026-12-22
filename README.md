@@ -6,13 +6,13 @@
 
 手机端五个页面（纸感主题、底部导航固定）：
 
-| 课表 | 学业 | 时间 |
+| 课表 | 学业 | 专注 |
 | :---: | :---: | :---: |
-| ![课表](docs/design/shots/readme/preview-schedule.png) | ![学业](docs/design/shots/readme/preview-study.png) | ![时间](docs/design/shots/readme/preview-time.png) |
+| ![课表](docs/design/shots/readme/preview-schedule.png) | ![学业](docs/design/shots/readme/preview-study.png) | ![专注](docs/design/shots/readme/preview-focus.png) |
 
-| 便签 | 设置 |
+| 第二课堂 | 设置 |
 | :---: | :---: |
-| ![便签](docs/design/shots/readme/preview-notes.png) | ![设置](docs/design/shots/readme/preview-settings.png) |
+| ![第二课堂](docs/design/shots/readme/preview-second.png) | ![设置](docs/design/shots/readme/preview-settings.png) |
 
 > 课表支持固定色块 + 上下滑动，教室与教师完整显示；底栏可在五个页面间切换。
 
